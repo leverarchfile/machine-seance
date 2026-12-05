@@ -8,3 +8,12 @@ memoir/en/
 memoir/en_reviewed/
 memoir/out/
 memoir/*.log
+
+# notebooks: manifest, scans, digital pages, and everything derived from them
+notebooks/notebooks.csv
+notebooks/raw/
+notebooks/supernote/
+notebooks/processed/
+notebooks/datasets/
+notebooks/lora/
+notebooks/out/
