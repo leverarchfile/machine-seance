@@ -11,7 +11,7 @@ Stages (each is resumable and skips pages already done):
   process   raw/ frames  ->  cropped, flattened pages          processed/nbNNN/nbNNN_pPPP.png
   sheet     processed/   ->  one contact sheet per notebook    out/sheets/nbNNN.png
   export    processed/ + supernote/  ->  training set          datasets/NAME/*.png + *.txt
-  generate  ask ComfyUI for a new page from the last one     out/pages/YYYYMMDD-HHMMSS.png
+  generate  ask ComfyUI for a new page                       out/pages/YYYYMMDD-HHMMSS.png
   status    show how many pages each stage has completed
 
 Capture is done by capture.sh. Training (a FLUX.1-dev LoRA) is done with
@@ -75,17 +75,15 @@ CAPTIONS = {
 
 SPLIT_SPREADS = False
 
-# Generate. A ComfyUI workflow saved in API format (Workflow menu -> Export
-# (API)) with the LoRA loaded, a prompt node, and a Load Image node. The
-# script sends it to a running ComfyUI, replacing the prompt and the input
-# image; the node ids below must match the exported file.
+# Generate. A ComfyUI text-to-image workflow saved in API format (Workflow
+# menu -> Export (API)) with the LoRA loaded. The script sends it to a
+# running ComfyUI with the prompt and a fresh seed filled in; the node ids
+# below must match the exported file.
 COMFY_URL = "http://localhost:8188"
 WORKFLOW = "flux-notebooks-api.json"
 PROMPT = CAPTIONS["lined"]
 PROMPT_NODE = "6"            # id of the CLIPTextEncode node holding the prompt
-IMAGE_NODE = "10"            # id of the LoadImage node (img2img from the last page)
-DENOISE_NODE = "3"           # id of the KSampler node; its "denoise" sets the drift
-DENOISE = 0.35               # how far each page drifts from the last
+SEED_NODE = "3"              # id of the KSampler node holding the seed
 
 # ---------------------------------------------------------------------------
 
@@ -319,11 +317,11 @@ def stage_export(args) -> None:
 
 
 def stage_generate(args) -> None:
-    """One new page from ComfyUI, seeded by the last generated page.
+    """One new page from ComfyUI.
 
-    Talks to ComfyUI's HTTP API: uploads the last page, submits WORKFLOW with
-    the prompt, image and denoise filled in, waits for the result, and saves
-    it. ComfyUI must be running with FLUX and the LoRA available.
+    Talks to ComfyUI's HTTP API: submits WORKFLOW with the prompt and a
+    random seed filled in, waits for the result, and saves it. ComfyUI must
+    be running with FLUX and the LoRA available.
     """
     import json
     import random
@@ -333,40 +331,22 @@ def stage_generate(args) -> None:
     if not wf_path.exists():
         die(f"{WORKFLOW} not found — export the ComfyUI workflow in API format next to the script")
     workflow = json.loads(wf_path.read_text(encoding="utf-8"))
-    for node in (PROMPT_NODE, IMAGE_NODE, DENOISE_NODE):
+    for node in (PROMPT_NODE, SEED_NODE):
         if node not in workflow:
-            die(f"node {node} is not in {WORKFLOW} — check PROMPT_NODE / IMAGE_NODE / DENOISE_NODE")
+            die(f"node {node} is not in {WORKFLOW} — check PROMPT_NODE / SEED_NODE")
 
     out_dir = D["out"] / "pages"
     out_dir.mkdir(parents=True, exist_ok=True)
-    previous = sorted(out_dir.glob("*.png"))
     prompt = args.prompt or PROMPT
+    seed = random.randrange(2**32)
 
-    def api(path: str, data: bytes | None = None, content_type: str = "application/json"):
-        req = urllib.request.Request(COMFY_URL + path, data=data, headers={"Content-Type": content_type} if data else {})
+    def api(path: str, data: bytes | None = None):
+        req = urllib.request.Request(COMFY_URL + path, data=data, headers={"Content-Type": "application/json"} if data else {})
         with urllib.request.urlopen(req, timeout=600) as r:
             return r.read()
 
-    # Seed image: the last page, uploaded to ComfyUI's input folder.
-    # With --fresh or no previous page, full denoise from a blank white page.
-    if previous and not args.fresh:
-        seed_img, denoise, source = previous[-1], DENOISE, previous[-1].name
-    else:
-        seed_img = D["out"] / "blank.png"
-        if not seed_img.exists():
-            Image.new("RGB", (EXPORT_SIZE, EXPORT_SIZE), "white").save(seed_img)
-        denoise, source = 1.0, ""
-    boundary = "----notebooks"
-    body = (
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{seed_img.name}\"\r\n"
-        f"Content-Type: image/png\r\n\r\n"
-    ).encode() + seed_img.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
-    uploaded = json.loads(api("/upload/image", body, f"multipart/form-data; boundary={boundary}"))["name"]
-
     workflow[PROMPT_NODE]["inputs"]["text"] = prompt
-    workflow[IMAGE_NODE]["inputs"]["image"] = uploaded
-    workflow[DENOISE_NODE]["inputs"]["denoise"] = denoise
-    workflow[DENOISE_NODE]["inputs"]["seed"] = random.randrange(2**32)
+    workflow[SEED_NODE]["inputs"]["seed"] = seed
 
     prompt_id = json.loads(api("/prompt", json.dumps({"prompt": workflow}).encode()))["prompt_id"]
     t0 = time.time()
@@ -386,7 +366,7 @@ def stage_generate(args) -> None:
 
     out = out_dir / (datetime.now().strftime("%Y%m%d-%H%M%S") + ".png")
     out.write_bytes(data)
-    log_row("generate", ["file", "prompt", "from", "denoise", "seconds"], [out.name, prompt, source, denoise, f"{time.time() - t0:.0f}"])
+    log_row("generate", ["file", "prompt", "seed", "seconds"], [out.name, prompt, seed, f"{time.time() - t0:.0f}"])
     print(f"wrote out/pages/{out.name}")
 
 
@@ -420,7 +400,6 @@ def main() -> None:
     ap.add_argument("--preview", metavar="FRAME", help="process: draw the crop box on one raw frame and stop")
     ap.add_argument("--name", help="export: dataset folder name (default: today's date)")
     ap.add_argument("--prompt", help="generate: override the prompt")
-    ap.add_argument("--fresh", action="store_true", help="generate: start from nothing rather than the last page")
     args = ap.parse_args()
     for d in D.values():
         d.mkdir(exist_ok=True)
