@@ -5,7 +5,7 @@ notebooks, scanned with a document camera using the two shell scripts
 below, and digital notebooks written on an e-ink tablet (a Supernote
 Manta). `notebooks.py` prepares the training set, cropping and evening out
 the scans, resizing every page, and giving each a caption according to its
-notebook type. A LoRA on FLUX.1-dev is trained on the set with
+notebook type. A LoRA on FLUX.2-dev is trained on the set with
 [AI Toolkit](https://github.com/ostris/ai-toolkit). With that LoRA loaded
 in ComfyUI, `notebooks.py` generates new pages. Every stage is resumable
 per page.
@@ -67,10 +67,12 @@ ids.
 
 ## Training and generation
 
-Training uses AI Toolkit with `flux-lora.yaml`, from a `datasets/` export
+Training uses AI Toolkit with `flux2-lora.yaml`, from a `datasets/` export
 copied to the training machine; the config names the dataset folder and
-the training settings. The trained file goes into ComfyUI's
-`models/loras/`. `generate` sends a workflow exported from ComfyUI in API
+the training settings. FLUX.2-dev is gated on Hugging Face, so its licence
+must be accepted and `HF_TOKEN` set. `flux-lora.yaml` is the same job on
+FLUX.1-dev, kept as a fallback; a LoRA only loads on the model it was
+trained on. The trained file goes into ComfyUI's `models/loras/`. `generate` sends a workflow exported from ComfyUI in API
 format to the running ComfyUI, with the prompt and a random seed filled in,
 and saves the result. A systemd timer running `generate` on a schedule is
 the continuous sketchbook; its unit files are to be added.

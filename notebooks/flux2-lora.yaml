@@ -1,0 +1,82 @@
+# flux2-lora.yaml — AI Toolkit config for training the notebooks LoRA on FLUX.2-dev.
+#
+# Run from the ai-toolkit folder on a 96 GB GPU node:
+#   python run.py /path/to/flux2-lora.yaml
+# with the exported dataset copied to datasets/<name>/ beside run.py.
+# The LoRA is written to output/notebooks-flux2/, with sample images
+# alongside every 250 steps.
+#
+# FLUX.2-dev is gated: accept its licence on Hugging Face and set HF_TOKEN
+# before the first run.
+#
+# Follows the FLUX.2 example in the AI Toolkit documentation
+# (ostris.com/docs/ai-toolkit/models/flux2). flux-lora.yaml is the FLUX.1-dev
+# equivalent, kept as a fallback.
+
+job: extension
+config:
+  name: notebooks-flux2
+  process:
+    - type: sd_trainer
+      training_folder: output
+      device: cuda:0
+
+      network:
+        type: lora
+        linear: 32          # rank; FLUX.2 needs more than FLUX.1's 16
+        linear_alpha: 32
+
+      save:
+        dtype: float16
+        save_every: 250
+        max_step_saves_to_keep: 10   # keep every save; an earlier step is often the best
+        push_to_hub: false
+
+      datasets:
+        - folder_path: datasets/digital-v1    # change for later exports
+          caption_ext: txt
+          caption_dropout_rate: 0.05
+          cache_latents_to_disk: true
+          resolution: [768, 1024]
+
+      train:
+        batch_size: 1
+        steps: 2000
+        gradient_accumulation_steps: 1
+        train_unet: true
+        train_text_encoder: false
+        gradient_checkpointing: true
+        noise_scheduler: flowmatch
+        timestep_type: weighted
+        optimizer: adamw8bit
+        lr: 1.0e-4
+        dtype: bf16
+        cache_text_embeddings: true   # captions are encoded once, not every step
+
+      model:
+        name_or_path: black-forest-labs/FLUX.2-dev
+        arch: flux2
+        quantize: true      # 8-bit; the model is about 64 GB unquantised
+        quantize_te: true   # text encoder, about 48 GB unquantised
+        qtype: qfloat8
+        low_vram: false     # for 24 GB cards; not needed on 96 GB
+
+      sample:
+        sampler: flowmatch
+        sample_every: 250
+        width: 768          # portrait, like the pages
+        height: 1024
+        prompts:
+          - "a double-page spread of a lined paper notebook with handwritten notes in ink, nbk"
+          - "a double-page spread of a squared paper notebook with handwritten notes in ink, nbk"
+          - "a single page of handwritten notes in black ink on a pale grey squared e-ink tablet, nbk"
+          - "nbk"
+        neg: ""
+        seed: 42
+        walk_seed: true
+        guidance_scale: 4
+        sample_steps: 25
+
+meta:
+  name: "[name]"
+  version: "1.0"

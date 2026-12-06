@@ -14,8 +14,8 @@ Stages (each is resumable and skips pages already done):
   generate  ask ComfyUI for a new page                       out/pages/YYYYMMDD-HHMMSS.png
   status    show how many pages each stage has completed
 
-Capture is done by capture.sh. Training (a FLUX.1-dev LoRA) is done with
-AI-Toolkit and flux-lora.yaml on a GPU node, not here. Generation goes through
+Capture is done by capture.sh. Training (a FLUX.2-dev LoRA) is done with
+AI-Toolkit and flux2-lora.yaml on a GPU node, not here. Generation goes through
 a running ComfyUI with the LoRA loaded. Everything runs locally.
 """
 
@@ -79,11 +79,14 @@ SPLIT_SPREADS = False
 # menu -> Export (API)) with the LoRA loaded. The script sends it to a
 # running ComfyUI with the prompt and a fresh seed filled in; the node ids
 # below must match the exported file.
+# In ComfyUI's FLUX.2 workflows the seed is the "noise_seed" input of a
+# RandomNoise node; in a KSampler workflow it is "seed".
 COMFY_URL = "http://localhost:8188"
-WORKFLOW = "flux-notebooks-api.json"
+WORKFLOW = "flux2-notebooks-api.json"
 PROMPT = CAPTIONS["lined"]
 PROMPT_NODE = "6"            # id of the CLIPTextEncode node holding the prompt
-SEED_NODE = "3"              # id of the KSampler node holding the seed
+SEED_NODE = "25"             # id of the node holding the seed
+SEED_INPUT = "noise_seed"    # name of that node's seed input
 
 # ---------------------------------------------------------------------------
 
@@ -321,7 +324,7 @@ def stage_generate(args) -> None:
 
     Talks to ComfyUI's HTTP API: submits WORKFLOW with the prompt and a
     random seed filled in, waits for the result, and saves it. ComfyUI must
-    be running with FLUX and the LoRA available.
+    be running with FLUX.2 and the LoRA available.
     """
     import json
     import random
@@ -331,9 +334,11 @@ def stage_generate(args) -> None:
     if not wf_path.exists():
         die(f"{WORKFLOW} not found — export the ComfyUI workflow in API format next to the script")
     workflow = json.loads(wf_path.read_text(encoding="utf-8"))
-    for node in (PROMPT_NODE, SEED_NODE):
+    for node, field in ((PROMPT_NODE, "text"), (SEED_NODE, SEED_INPUT)):
         if node not in workflow:
             die(f"node {node} is not in {WORKFLOW} — check PROMPT_NODE / SEED_NODE")
+        if field not in workflow[node]["inputs"]:
+            die(f"node {node} in {WORKFLOW} has no '{field}' input — check the node ids and SEED_INPUT")
 
     out_dir = D["out"] / "pages"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -346,7 +351,7 @@ def stage_generate(args) -> None:
             return r.read()
 
     workflow[PROMPT_NODE]["inputs"]["text"] = prompt
-    workflow[SEED_NODE]["inputs"]["seed"] = seed
+    workflow[SEED_NODE]["inputs"][SEED_INPUT] = seed
 
     prompt_id = json.loads(api("/prompt", json.dumps({"prompt": workflow}).encode()))["prompt_id"]
     t0 = time.time()
