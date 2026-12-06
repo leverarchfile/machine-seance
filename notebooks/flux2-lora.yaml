@@ -59,7 +59,7 @@ config:
         quantize: true      # 8-bit; the model is about 64 GB unquantised
         quantize_te: true   # text encoder, about 48 GB unquantised
         qtype: qfloat8
-        low_vram: false     # for 24 GB cards; not needed on 96 GB
+        low_vram: false     # models are placed on the GPU at start-up, not moved on and off
 
       sample:
         sampler: flowmatch

@@ -69,13 +69,28 @@ ids.
 
 Training uses AI Toolkit with `flux2-lora.yaml`, from a `datasets/` export
 copied to the training machine; the config names the dataset folder and
-the training settings. It is set up for a 96 GB card (an NVIDIA RTX PRO
-6000): the model and its text encoder are loaded at 8-bit, which leaves
-room to train without the low-memory mode, so `low_vram` is off. A smaller
-card needs `low_vram: true`. FLUX.2-dev is gated on Hugging Face, so its
-licence must be accepted and `HF_TOKEN` set. `flux-lora.yaml` is the same
-job on FLUX.1-dev, kept as a fallback; a LoRA only loads on the model it
-was trained on.
+the training settings. It follows AI Toolkit's standard FLUX.2 settings,
+with the model and its text encoder loaded at 8-bit. Both are placed on
+the GPU at start-up, and the text encoder is unloaded once the captions
+are cached; training then uses about 38 GB. It was run on a 96 GB card (an
+NVIDIA RTX PRO 6000). FLUX.2-dev is gated on Hugging Face, so its licence
+must be accepted and `HF_TOKEN` set. `flux-lora.yaml` is the same job on
+FLUX.1-dev, kept as a fallback; a LoRA only loads on the model it was
+trained on.
+
+With AI Toolkit at commit `e811eda` (1 December 2026) and PyTorch 2.13,
+three changes are needed on the training machine:
+
+- `opencv-python` replaced by `opencv-python-headless` at the same
+  version, because the server has no display libraries.
+- Caption caching set to one caption at a time (`size = 1` in
+  `flush_pending`, `toolkit/dataloader_mixins.py`). The default batch ran
+  out of GPU memory with FLUX.2-dev's text encoder.
+- The device check in `get_prompt_embeds`
+  (`extensions_built_in/diffusion_models/flux2/flux2_model.py`) changed to
+  compare device types. As written, it moved the 8-bit text encoder to the
+  GPU again for every caption, and the second move failed. `low_vram: true`
+  failed with the same error.
 
 The trained file goes into ComfyUI's `models/loras/`. `generate` sends a
 workflow exported from ComfyUI in API format to the running ComfyUI, with
