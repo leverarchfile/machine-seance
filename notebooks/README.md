@@ -69,10 +69,14 @@ ids.
 
 Training uses AI Toolkit with `flux2-lora.yaml`, from a `datasets/` export
 copied to the training machine; the config names the dataset folder and
-the training settings. FLUX.2-dev is gated on Hugging Face, so its licence
-must be accepted and `HF_TOKEN` set. `flux-lora.yaml` is the same job on
-FLUX.1-dev, kept as a fallback; a LoRA only loads on the model it was
-trained on. The trained file goes into ComfyUI's `models/loras/`. `generate` sends a workflow exported from ComfyUI in API
-format to the running ComfyUI, with the prompt and a random seed filled in,
-and saves the result. A systemd timer running `generate` on a schedule is
-the continuous sketchbook; its unit files are to be added.
+the training settings. It is set up for a 96 GB card (an NVIDIA RTX PRO
+6000): the model and its text encoder are loaded at 8-bit, which leaves
+room to train without the low-memory mode, so `low_vram` is off. A smaller
+card needs `low_vram: true`. FLUX.2-dev is gated on Hugging Face, so its
+licence must be accepted and `HF_TOKEN` set. `flux-lora.yaml` is the same
+job on FLUX.1-dev, kept as a fallback; a LoRA only loads on the model it
+was trained on.
+
+The trained file goes into ComfyUI's `models/loras/`. `generate` sends a
+workflow exported from ComfyUI in API format to the running ComfyUI, with
+the prompt and a random seed filled in, and saves the result.

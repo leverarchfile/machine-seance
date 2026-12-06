@@ -1,6 +1,6 @@
 # flux2-lora.yaml — AI Toolkit config for training the notebooks LoRA on FLUX.2-dev.
 #
-# Run from the ai-toolkit folder on a 96 GB GPU node:
+# Set up for a 96 GB card (NVIDIA RTX PRO 6000). Run from the ai-toolkit folder:
 #   python run.py /path/to/flux2-lora.yaml
 # with the exported dataset copied to datasets/<name>/ beside run.py.
 # The LoRA is written to output/notebooks-flux2/, with sample images
