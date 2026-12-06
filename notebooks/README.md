@@ -31,25 +31,25 @@ same settings. It is run at the start of each session, since the camera
 forgets them when unplugged.
 
 `capture.sh <notebook-id>` saves one full-resolution frame per pedal press as
-`raw/nbNNN/nbNNN_pPPP.png`, resuming from the last saved page.
+`scans/nbNNN/nbNNN_pPPP.png`, resuming from the last saved page.
 
 ## Stages
 
 | Stage      | Input → output                                                  |
 |------------|-----------------------------------------------------------------|
-| `process`  | `raw/` → `processed/` (cropped, lighting evened out)            |
+| `process`  | `scans/` → `processed/` (cropped, lighting evened out)          |
 | `sheet`    | `processed/` → `out/sheets/` (one contact sheet per notebook)   |
-| `export`   | `processed/` + `supernote/` → `datasets/` (1024 px, captioned)  |
+| `export`   | `processed/` + `digital/` → `datasets/` (1024 px, captioned)    |
 | `generate` | prompt → a new page, through ComfyUI                            |
 | `status`   | page counts per notebook and stage                              |
 
 A stage skips pages whose output exists; `--notebook nb003` restricts it to
 one notebook, and `--force` redoes pages. `process --preview FRAME` draws
-the crop box on one raw frame, for setting the crop. Sharpness is logged
-per page to `out/process_log.csv`, and pages below a threshold are marked
-on the contact sheet. Tablet pages skip `process`: they are rendered from
-the tablet's PDF exports with `pdftoppm` into `supernote/` and picked up by
-`export`.
+the crop box on one scanned frame, for setting the crop. Sharpness is
+logged per page to `out/process_log.csv`, and pages below a threshold are
+marked on the contact sheet. Tablet pages skip `process`: they are rendered
+from the tablet's PDF exports with `pdftoppm` into `digital/` and picked up
+by `export`.
 
 ## Manifest and captions
 
@@ -67,9 +67,10 @@ ids.
 
 ## Training and generation
 
-Training uses AI Toolkit, from `datasets/` and a config to be added as
-`flux-lora.yaml`. The trained file goes into ComfyUI's `models/loras/`.
-`generate` sends a workflow exported from ComfyUI in API format to the
-running ComfyUI, with the prompt and a random seed filled in, and saves the
-result. A systemd timer running `generate` on a schedule is the continuous
-sketchbook; its unit files are to be added.
+Training uses AI Toolkit with `flux-lora.yaml`, from a `datasets/` export
+copied to the training machine; the config names the dataset folder and
+the training settings. The trained file goes into ComfyUI's
+`models/loras/`. `generate` sends a workflow exported from ComfyUI in API
+format to the running ComfyUI, with the prompt and a random seed filled in,
+and saves the result. A systemd timer running `generate` on a schedule is
+the continuous sketchbook; its unit files are to be added.

@@ -24,7 +24,7 @@ config:
       save:
         dtype: float16
         save_every: 250
-        max_step_saves_to_keep: 4
+        max_step_saves_to_keep: 10   # keep every save; an earlier step is often the best
         push_to_hub: false
 
       datasets:
@@ -58,7 +58,7 @@ config:
       sample:
         sampler: flowmatch
         sample_every: 250
-        width: 1024
+        width: 768          # portrait, like the pages
         height: 1024
         prompts:
           - "a double-page spread of a lined paper notebook with handwritten notes in ink, nbk"
