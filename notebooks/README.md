@@ -1,15 +1,75 @@
 # Notebooks
 
-Scripts for digitising A5 notebooks and, together with pages exported from a
-Supernote Manta, training a local diffusion LoRA. The notebooks, their scans,
-the Supernote pages, the manifest describing them, and the trained weights are
-kept out of this repository.
+A training set is built from two collections of notebooks: handwritten A5
+notebooks, scanned with a document camera using the two shell scripts
+below, and digital notebooks written on an e-ink tablet (a Supernote
+Manta). `notebooks.py` prepares the training set, cropping and evening out
+the scans, resizing every page, and giving each a caption according to its
+notebook type. A LoRA on FLUX.1-dev is trained on the set with
+[AI Toolkit](https://github.com/ostris/ai-toolkit). With that LoRA loaded
+in ComfyUI, `notebooks.py` generates new pages. Every stage is resumable
+per page.
+
+Everything that holds the notebooks' content is kept out of this
+repository: the scans, the tablet pages, the manifest describing the
+notebooks, the training set, and the trained weights.
+
+Needs `notebooks.csv` beside the script (copy `notebooks.example.csv` and add
+one row per notebook), `v4l-utils` and `ffmpeg` for scanning, and a running
+ComfyUI for generation. Run with `uv run notebooks.py <stage>`. `--help`
+lists the stages.
+
+## Scanning
+
+The document camera (IPEVO V4K) is left in place over the open notebook. A
+USB foot pedal, which sends a keypress, takes each frame so both hands are
+free for turning pages (any key on the keyboard works instead).
 
 `lock-camera.sh` turns off the camera's automatic focus, exposure, and white
-balance and pins each to a fixed value, so every frame is taken under the same
-settings. It is run at the start of each session, since the camera forgets them
-when unplugged.
+balance and pins each to a fixed value, so every frame is taken under the
+same settings. It is run at the start of each session, since the camera
+forgets them when unplugged.
 
 `capture.sh <notebook-id>` saves one full-resolution frame per pedal press as
-`raw/nbNNN_pPPP.png`, resuming from the last saved page. Needs `v4l-utils` and
-`ffmpeg`.
+`raw/nbNNN/nbNNN_pPPP.png`, resuming from the last saved page.
+
+## Stages
+
+| Stage      | Input → output                                                  |
+|------------|-----------------------------------------------------------------|
+| `process`  | `raw/` → `processed/` (cropped, lighting evened out)            |
+| `sheet`    | `processed/` → `out/sheets/` (one contact sheet per notebook)   |
+| `export`   | `processed/` + `supernote/` → `datasets/` (1024 px, captioned)  |
+| `generate` | prompt → a new page, through ComfyUI                            |
+| `status`   | page counts per notebook and stage                              |
+
+A stage skips pages whose output exists; `--notebook nb003` restricts it to
+one notebook, and `--force` redoes pages. `process --preview FRAME` draws
+the crop box on one raw frame, for setting the crop. Sharpness is logged
+per page to `out/process_log.csv`, and pages below a threshold are marked
+on the contact sheet. Tablet pages skip `process`: they are rendered from
+the tablet's PDF exports with `pdftoppm` into `supernote/` and picked up by
+`export`.
+
+## Manifest and captions
+
+`notebooks.csv` has one row per notebook: `id`, `type` (`lined`, `grid`, or
+`digital`), and free-text `notes`. At export, each page gets a caption file
+with the sentence for its type, set in `CAPTIONS` at the top of the script
+and ending in the trigger word `nbk`.
+
+## Settings
+
+Everything that depends on the camera, the rig, or the paper is a constant
+at the top of the script: crop, rotation, lighting correction, the blur
+threshold, export size, captions, and the ComfyUI address and workflow node
+ids.
+
+## Training and generation
+
+Training uses AI Toolkit, from `datasets/` and a config to be added as
+`flux-lora.yaml`. The trained file goes into ComfyUI's `models/loras/`.
+`generate` sends a workflow exported from ComfyUI in API format to the
+running ComfyUI, with the prompt and a random seed filled in, and saves the
+result. A systemd timer running `generate` on a schedule is the continuous
+sketchbook; its unit files are to be added.
