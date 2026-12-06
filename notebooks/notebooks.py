@@ -70,7 +70,7 @@ TRIGGER = "nbk"
 CAPTIONS = {
     "lined": f"a double-page spread of a lined paper notebook with handwritten notes in ink, {TRIGGER}",
     "grid": f"a double-page spread of a squared paper notebook with handwritten notes in ink, {TRIGGER}",
-    "digital": f"a single page of handwritten notes in black ink on a pale grey e-ink tablet, {TRIGGER}",
+    "digital": f"a single page of handwritten notes in black ink on a pale grey squared e-ink tablet, {TRIGGER}",
 }
 
 SPLIT_SPREADS = False
@@ -375,12 +375,11 @@ def stage_status(args) -> None:
         return {nb.name: len(pages(nb)) for nb in notebook_dirs(parent)}
 
     scans, proc, dig = count(D["scans"]), count(D["processed"]), count(D["digital"])
-    print(f"{'notebook':10s} {'scans':>5s} {'proc':>5s} {'sheet':>5s}")
-    for nb in sorted(set(scans) | set(proc)):
+    print(f"{'notebook':10s} {'scans':>7s} {'proc':>7s} {'sheet':>7s} {'digital':>7s}")
+    for nb in sorted(set(scans) | set(proc) | set(dig)):
         sheet = "yes" if (D["out"] / "sheets" / f"{nb}.png").exists() else "-"
-        print(f"{nb:10s} {scans.get(nb, 0):5d} {proc.get(nb, 0):5d} {sheet:>5s}")
-    for nb, n in dig.items():
-        print(f"{nb:10s} {'-':>5s} {n:5d} {'-':>5s}")
+        cell = lambda d: str(d[nb]) if nb in d else "-"
+        print(f"{nb:10s} {cell(scans):>7s} {cell(proc):>7s} {sheet:>7s} {cell(dig):>7s}")
     for ds in notebook_dirs(D["datasets"]):
         print(f"dataset {ds.name}: {len(pages(ds))} images")
     gen = sorted((D["out"] / "pages").glob("*.png")) if (D["out"] / "pages").exists() else []
