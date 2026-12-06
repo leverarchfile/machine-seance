@@ -11,8 +11,8 @@ memoir/*.log
 
 # notebooks: manifest, scans, digital pages, and everything derived from them
 notebooks/notebooks.csv
-notebooks/raw/
-notebooks/supernote/
+notebooks/scans/
+notebooks/digital/
 notebooks/processed/
 notebooks/datasets/
 notebooks/lora/

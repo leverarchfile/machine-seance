@@ -8,9 +8,9 @@ notebooks.py — turn captured notebook pages into a diffusion training set, and
 
 Stages (each is resumable and skips pages already done):
 
-  process   raw/ frames  ->  cropped, flattened pages          processed/nbNNN/nbNNN_pPPP.png
+  process   scans/ frames  ->  cropped, flattened pages         processed/nbNNN/nbNNN_pPPP.png
   sheet     processed/   ->  one contact sheet per notebook    out/sheets/nbNNN.png
-  export    processed/ + supernote/  ->  training set          datasets/NAME/*.png + *.txt
+  export    processed/ + digital/  ->  training set            datasets/NAME/*.png + *.txt
   generate  ask ComfyUI for a new page                       out/pages/YYYYMMDD-HHMMSS.png
   status    show how many pages each stage has completed
 
@@ -36,7 +36,7 @@ from PIL import Image, ImageDraw
 
 # Crop, in pixels of the full camera frame (V4K: 3264 x 2448), as left, top,
 # right, bottom. Set after the first capture session: run
-#   notebooks.py process --preview raw/nb001/nb001_p001.png
+#   notebooks.py process --preview scans/nb001/nb001_p001.png
 # and adjust until the box sits just inside the page edges.
 CROP = (200, 100, 3064, 2348)
 
@@ -91,8 +91,8 @@ ROOT = Path(__file__).resolve().parent
 MANIFEST = ROOT / "notebooks.csv"
 
 D = {
-    "raw": ROOT / "raw",
-    "supernote": ROOT / "supernote",
+    "scans": ROOT / "scans",
+    "digital": ROOT / "digital",
     "processed": ROOT / "processed",
     "datasets": ROOT / "datasets",
     "lora": ROOT / "lora",
@@ -216,9 +216,9 @@ def stage_process(args) -> None:
         print(f"wrote {out.relative_to(ROOT)} (crop box) and out/preview_processed.png — adjust CROP and rerun")
         return
 
-    nbs = notebook_dirs(D["raw"], args.notebook)
+    nbs = notebook_dirs(D["scans"], args.notebook)
     if not nbs:
-        die("nothing in raw/ — run capture.sh first")
+        die("nothing in scans/ — run capture.sh first")
     todo = [
         (nb, p)
         for nb in nbs
@@ -288,9 +288,9 @@ def stage_export(args) -> None:
 
     sources: list[tuple[Path, bool]] = []       # (notebook dir, is_scan)
     sources += [(nb, True) for nb in notebook_dirs(D["processed"], args.notebook)]
-    sources += [(nb, False) for nb in notebook_dirs(D["supernote"], args.notebook)]
+    sources += [(nb, False) for nb in notebook_dirs(D["digital"], args.notebook)]
     if not sources:
-        die("nothing in processed/ or supernote/")
+        die("nothing in processed/ or digital/")
 
     n_written = n_skipped = 0
     for nb, is_scan in sources:
@@ -374,12 +374,12 @@ def stage_status(args) -> None:
     def count(parent: Path) -> dict[str, int]:
         return {nb.name: len(pages(nb)) for nb in notebook_dirs(parent)}
 
-    raw, proc, sn = count(D["raw"]), count(D["processed"]), count(D["supernote"])
-    print(f"{'notebook':10s} {'raw':>5s} {'proc':>5s} {'sheet':>5s}")
-    for nb in sorted(set(raw) | set(proc)):
+    scans, proc, dig = count(D["scans"]), count(D["processed"]), count(D["digital"])
+    print(f"{'notebook':10s} {'scans':>5s} {'proc':>5s} {'sheet':>5s}")
+    for nb in sorted(set(scans) | set(proc)):
         sheet = "yes" if (D["out"] / "sheets" / f"{nb}.png").exists() else "-"
-        print(f"{nb:10s} {raw.get(nb, 0):5d} {proc.get(nb, 0):5d} {sheet:>5s}")
-    for nb, n in sn.items():
+        print(f"{nb:10s} {scans.get(nb, 0):5d} {proc.get(nb, 0):5d} {sheet:>5s}")
+    for nb, n in dig.items():
         print(f"{nb:10s} {'-':>5s} {n:5d} {'-':>5s}")
     for ds in notebook_dirs(D["datasets"]):
         print(f"dataset {ds.name}: {len(pages(ds))} images")
@@ -397,7 +397,7 @@ def main() -> None:
     ap.add_argument("stage", choices=["process", "sheet", "export", "generate", "status"])
     ap.add_argument("--notebook", help="restrict to one notebook id, e.g. nb003")
     ap.add_argument("--force", action="store_true", help="redo pages even if output exists")
-    ap.add_argument("--preview", metavar="FRAME", help="process: draw the crop box on one raw frame and stop")
+    ap.add_argument("--preview", metavar="FRAME", help="process: draw the crop box on one scanned frame and stop")
     ap.add_argument("--name", help="export: dataset folder name (default: today's date)")
     ap.add_argument("--prompt", help="generate: override the prompt")
     args = ap.parse_args()

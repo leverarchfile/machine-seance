@@ -13,16 +13,16 @@
 #
 # Run ./lock-camera.sh first in every session.
 #
-# The files this script writes are the originals. The later scripts
-# (process.py, export.py) read from this folder and write their results
-# elsewhere; nothing ever edits or deletes what's here.
+# The files this script writes are the originals. notebooks.py reads from
+# this folder and writes its results elsewhere; nothing ever edits or
+# deletes what's here.
 
 set -euo pipefail
 
 DEV="${CAM_DEV:-/dev/video0}"
-# Captures are saved to notebooks/raw/ unless RAW_DIR is set.
+# Captures are saved to notebooks/scans/ unless SCANS_DIR is set.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RAW="${RAW_DIR:-$HERE/raw}"
+SCANS="${SCANS_DIR:-$HERE/scans}"
 SIZE="3264x2448"
 CAPTURE_KEY="${CAPTURE_KEY:-b}"            # set to whatever the pedal sends
 RETAKE_KEY="r"
@@ -30,7 +30,7 @@ QUIT_KEY="q"
 
 nb="${1:?usage: capture.sh <notebook-id> [start-page]}"
 nb=$(printf '%03d' "$((10#$nb))")
-out="$RAW/nb$nb"
+out="$SCANS/nb$nb"
 mkdir -p "$out"
 
 # Resume from the last existing page unless a start page was given.
