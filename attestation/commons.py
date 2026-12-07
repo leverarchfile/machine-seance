@@ -12,6 +12,7 @@ commons.py — download the files of a Wikimedia Commons category, keeping only 
   uv run commons.py "Category:Sealing stamps" --tree            (subcategories and their sizes; fast)
   uv run commons.py --sheet --name signatures                   (contact sheets of what was downloaded)
   uv run commons.py --filter signature --name signatures        (a local vision model sets aside what is not a signature)
+  uv run commons.py --filter on-paper --name signatures         (and what is painted on a picture, not written on paper)
   uv run commons.py --crop --name letterheads                   (a local vision model cuts the letterhead from each letter)
 
 Files go to commons/NAME/, with commons/NAME/manifest.csv recording, for every
@@ -84,6 +85,11 @@ QUESTIONS = {
         "Hebrew, Georgian, Devanagari, Chinese, Japanese, or Korean). Answer no if it is a photograph of a person "
         "or object, a whole letter or document, a list of several signatures, a banknote, a signature with "
         "drawings or printed text beside it, or anything else. Answer with one word: yes or no."
+    ),
+    "on-paper": (
+        "Look at the surface behind this signature. Is the signature written on paper, or shown on a plain blank "
+        "background? Answer no only if it is painted or written on a painting or other artwork, where canvas "
+        "weave, brushwork, or a painted coloured surface is visible behind it. Answer with one word: yes or no."
     ),
     "seal": (
         "Does this image show a single round official seal by itself, filling most of the image? "
@@ -264,7 +270,7 @@ def log_to(log: Path, header: list[str], row: list) -> None:
 
 def filter_images(dest: Path, kind: str) -> None:
     """Ask QUESTIONS[kind] of every image in dest; move those not answered 'yes' to dest/rejected/."""
-    log = dest / "filter_log.csv"
+    log = dest / f"filter_{kind}_log.csv"
     seen = done_in(log)
     todo = [p for p in images(dest) if p.name not in seen]
     print(f"filter ({kind}): {len(todo)} images to check with {MODEL}")
