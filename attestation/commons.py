@@ -7,8 +7,9 @@
 commons.py — download the files of a Wikimedia Commons category, keeping only freely usable ones.
 
   uv run commons.py "Category:Signatures" --name signatures --depth 2
-  uv run commons.py "Category:Siegelmarken" --name seals --limit 500
+  uv run commons.py "Category:Embossed sealing stamps" --name seals --every 37 --min-size 150
   uv run commons.py "Category:Signatures" --list --depth 1      (count only, download nothing)
+  uv run commons.py "Category:Sealing stamps" --tree            (subcategories and their sizes; fast)
   uv run commons.py --sheet --name signatures                   (contact sheets of what was downloaded)
 
 Files go to commons/NAME/, with commons/NAME/manifest.csv recording, for every
@@ -33,7 +34,7 @@ from pathlib import Path
 
 API = "https://commons.wikimedia.org/w/api.php"
 
-# Wikimedia asks every script to identify itself with a contact address.
+# Wikimedia asks every script to identify itself with a name and a contact URL or address.
 USER_AGENT = "machine-seance (https://github.com/leverarchfile/machine-seance)"
 
 # Which licences to keep, matched against the machine-readable licence code
@@ -120,15 +121,34 @@ def subcategories(cat: str, depth: int, seen: set[str]) -> None:
             subcategories(m["title"], depth - 1, seen)
 
 
+def category_info(cat: str) -> dict:
+    """Commons' own counts for a category: files, subcats. Empty if it does not exist."""
+    data = api(prop="categoryinfo", titles=cat)
+    pgs = data.get("query", {}).get("pages", [])
+    return pgs[0].get("categoryinfo", {}) if pgs else {}
+
+
+def tree(cat: str) -> None:
+    """Print the subcategories one level below cat with their file counts, largest first."""
+    rows = []
+    for q in pages(generator="categorymembers", gcmtitle=cat, gcmtype="subcat", gcmlimit="500", prop="categoryinfo"):
+        for p in q.get("pages", []):
+            ci = p.get("categoryinfo", {})
+            rows.append((ci.get("files", 0), ci.get("subcats", 0), p["title"]))
+    print(f"{'files':>8s} {'subcats':>8s}  subcategory")
+    for f, s, title in sorted(rows, reverse=True):
+        print(f"{f:8d} {s:8d}  {title}")
+
+
 def files(cat: str):
-    """Yield (title, imageinfo) for every file directly in cat."""
+    """Yield (title, page id, imageinfo) for every file directly in cat."""
     for q in pages(
         generator="categorymembers", gcmtitle=cat, gcmtype="file", gcmlimit="50",
         prop="imageinfo", iiprop="url|size|mime|extmetadata", iiurlwidth=str(WIDTH),
     ):
         for p in q.get("pages", []):
             if p.get("imageinfo"):
-                yield p["title"], p["imageinfo"][0]
+                yield p["title"], p.get("pageid", 0), p["imageinfo"][0]
 
 
 def meta(info: dict, key: str) -> str:
@@ -136,11 +156,12 @@ def meta(info: dict, key: str) -> str:
     return re.sub(r"<[^>]+>", "", str(v)).strip()
 
 
-def safe_name(title: str, url: str) -> str:
+def safe_name(title: str, url: str, pageid: int) -> str:
+    """Shortened title plus the Commons page id, so long titles that differ only at the end stay distinct."""
     stem = re.sub(r"[^\w.\- ]", "_", title.removeprefix("File:")).strip()
-    stem = stem.rsplit(".", 1)[0][:120]
+    stem = stem.rsplit(".", 1)[0][:60].rstrip("_ ")
     ext = Path(urllib.parse.urlparse(url).path).suffix.lower() or ".jpg"
-    return stem.replace(" ", "_") + ext
+    return f"{stem.replace(' ', '_')}_{pageid}{ext}"
 
 
 def make_sheets(dest: Path) -> None:
@@ -185,8 +206,10 @@ def main() -> None:
     ap.add_argument("--depth", type=int, default=0, help="how many levels of subcategory to include (default 0)")
     ap.add_argument("--licences", choices=list(LICENCES), default="pd", help="which licences to keep (default pd)")
     ap.add_argument("--limit", type=int, help="stop after this many files kept")
+    ap.add_argument("--every", type=int, default=1, help="keep only every Nth usable file, to spread a sample across a large category")
     ap.add_argument("--min-size", type=int, default=MIN_SIDE, help=f"skip images whose longest side is under this (default {MIN_SIDE})")
     ap.add_argument("--list", action="store_true", help="count files per licence and size and stop; download nothing")
+    ap.add_argument("--tree", action="store_true", help="show the category's subcategories with their file counts and stop")
     ap.add_argument("--sheet", action="store_true", help="make contact sheets of commons/NAME and stop (needs --name)")
     args = ap.parse_args()
 
@@ -198,10 +221,16 @@ def main() -> None:
     if not args.category:
         die("give a category, e.g. \"Category:Signatures\"")
 
-    if "CONTACT_EMAIL" in USER_AGENT:
-        die("set a contact address in USER_AGENT at the top of the script (Wikimedia requires one)")
     cat = args.category if args.category.startswith("Category:") else "Category:" + args.category
     accept = re.compile(LICENCES[args.licences])
+
+    ci = category_info(cat)
+    if not ci:
+        die(f"{cat} does not exist on Commons, or is empty. Check the name on commons.wikimedia.org.")
+    print(f"{cat}: {ci.get('files', 0)} files directly in it, {ci.get('subcats', 0)} subcategories")
+    if args.tree:
+        tree(cat)
+        return
 
     print(f"collecting subcategories of {cat} to depth {args.depth} ...", flush=True)
     cats: set[str] = set()
@@ -212,7 +241,7 @@ def main() -> None:
     header = ["file", "title", "page", "licence", "licence_name", "author", "credit", "attribution_required", "width", "height"]
     counts: dict[str, int] = {}
     seen: set[str] = set()
-    kept = skipped = small = 0
+    kept = skipped = small = usable = 0
     kept_f = skip_f = None
     if not args.list:
         dest.mkdir(parents=True, exist_ok=True)
@@ -224,8 +253,14 @@ def main() -> None:
             kept_w.writerow(header)
             skip_w.writerow(["title", "page", "licence", "reason"])
 
-    for c in sorted(cats):
-        for title, info in files(c):
+    for i, c in enumerate(sorted(cats), 1):
+        if i > 1:
+            print(f"[{i - 1}/{len(cats)}] {prev}: {prev_n} files", flush=True)
+        prev, prev_n = c, 0
+        for title, pageid, info in files(c):
+            prev_n += 1
+            if len(seen) and len(seen) % 100 == 0 and title not in seen:
+                print(f"  ... {len(seen)} files examined, {kept} kept, {skipped} skipped", flush=True)
             if title in seen:
                 continue
             seen.add(title)
@@ -248,9 +283,14 @@ def main() -> None:
                 skip_w.writerow([title, page, lic, f"too small ({info.get('width')}x{info.get('height')})"])
                 skipped += 1
                 continue
+            usable += 1
+            if (usable - 1) % args.every:
+                continue
             url = info.get("thumburl") or info["url"]
-            out = dest / safe_name(title, url)
-            if not out.exists():
+            out = dest / safe_name(title, url, pageid)
+            t0 = time.time()
+            fresh = not out.exists()
+            if fresh:
                 time.sleep(PAUSE)
                 out.write_bytes(get(url))
                 kept_w.writerow([
@@ -260,13 +300,15 @@ def main() -> None:
                 ])
                 kept_f.flush()
             kept += 1
-            if kept % 25 == 0:
-                print(f"  {kept} kept, {skipped} skipped  ({c})", flush=True)
+            how = f"{time.time() - t0:4.1f}s" if fresh else "already present"
+            print(f"  [{kept}{'/' + str(args.limit) if args.limit else ''}] {out.name}  {how}  ({skipped} skipped so far)", flush=True)
             if args.limit and kept >= args.limit:
                 break
         if args.limit and kept >= args.limit:
             break
 
+    if cats:
+        print(f"[{len(cats)}/{len(cats)}] {prev}: {prev_n} files", flush=True)
     print("\nfiles by licence:")
     for lic, n in sorted(counts.items(), key=lambda kv: -kv[1]):
         mark = "keep" if accept.match(lic) else "skip"
