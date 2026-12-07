@@ -104,8 +104,15 @@ CROP_QUESTION = (
     "the image height, measured from the top edge, does the printed letterhead end? Answer with a whole number "
     "from 1 to 100 and nothing else. If there is no printed letterhead, or the image is not a letter, answer 0."
 )
+# Answers from CROP_WHOLE upward mean the image is already nothing but a
+# letterhead, and it is kept whole.
 CROP_MARGIN = 3
 CROP_MAX = 60
+CROP_WHOLE = 80
+
+# Images are scaled down to this many pixels on their longest side before
+# they are shown to the model, which is much faster and loses nothing it needs.
+MODEL_SIDE = 1024
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".tif", ".tiff"}
 
@@ -218,11 +225,19 @@ def images(dest: Path) -> list[Path]:
 
 def ask(image: Path, question: str) -> str:
     """One question about one image, to the local vision model. Returns its answer, lower-cased."""
-    import ollama
+    import io
 
+    import ollama
+    from PIL import Image
+
+    im = Image.open(image).convert("RGBA")
+    im.thumbnail((MODEL_SIDE, MODEL_SIDE))
+    flat = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im).convert("RGB")
+    buf = io.BytesIO()
+    flat.save(buf, "PNG")
     r = ollama.Client(host=OLLAMA_HOST).chat(
         model=MODEL,
-        messages=[{"role": "user", "content": question, "images": [str(image)]}],
+        messages=[{"role": "user", "content": question, "images": [buf.getvalue()]}],
         think=False,
         keep_alive=-1,
         options={"temperature": 0, "num_ctx": 8192},
@@ -273,24 +288,34 @@ def crop_letterheads(dest: Path) -> None:
 
     log = dest / "crop_log.csv"
     seen = done_in(log)
-    todo = [p for p in images(dest) if p.name not in seen]
-    print(f"crop: {len(todo)} images to do with {MODEL}")
     out_dir = dest / "cropped"
     out_dir.mkdir(exist_ok=True)
     n = 0
+    # Images an earlier run left out although the model said they were all letterhead: keep them whole.
+    if log.exists():
+        with log.open(encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                src, out = dest / row["file"], out_dir / (Path(row["file"]).stem + ".png")
+                if row["cropped"] == "0" and int(row["percent"] or 0) >= CROP_WHOLE and src.exists() and not out.exists():
+                    Image.open(src).convert("RGB").save(out)
+                    n += 1
+                    print(f"  kept whole (from the log)        {row['file']}")
+    todo = [p for p in images(dest) if p.name not in seen]
+    print(f"crop: {len(todo)} images to do with {MODEL}")
     for i, p in enumerate(todo, 1):
         t0 = time.time()
         answer = ask(p, CROP_QUESTION)
         m = re.search(r"\d+", answer)
         pct = int(m.group()) if m else 0
-        ok = 0 < pct <= CROP_MAX
+        whole = pct >= CROP_WHOLE
+        ok = whole or 0 < pct <= CROP_MAX
         if ok:
             im = Image.open(p).convert("RGB")
-            bottom = min(im.height, round(im.height * (pct + CROP_MARGIN) / 100))
+            bottom = im.height if whole else min(im.height, round(im.height * (pct + CROP_MARGIN) / 100))
             im.crop((0, 0, im.width, bottom)).save(out_dir / (p.stem + ".png"))
             n += 1
         log_to(log, ["file", "answer", "percent", "cropped", "seconds"], [p.name, answer[:40], pct, int(ok), f"{time.time() - t0:.1f}"])
-        note = f"top {pct}%" if ok else ("no letterhead" if pct == 0 else f"{pct}% is over the limit, left out")
+        note = "all letterhead, kept whole" if whole else f"top {pct}%" if ok else ("no letterhead" if pct == 0 else f"{pct}% is unclear, left out")
         print(f"  [{i}/{len(todo)}] {note:32s} {p.name}  {time.time() - t0:.1f}s", flush=True)
     print(f"crop complete: {n} letterheads in {out_dir.relative_to(ROOT.parent)}/")
 
