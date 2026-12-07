@@ -89,7 +89,7 @@ SPLIT_SPREADS = False
 FULLNESS_INK = 60
 FULLNESS_GRID = (16, 12)
 FULLNESS_CELL = 0.004
-FULLNESS = [(0.01, "blank"), (0.15, "a few lines"), (0.5, "partly filled"), (1.01, "densely filled")]
+FULLNESS = [(0.01, "blank"), (0.2, "a few lines"), (0.5, "partly filled"), (1.01, "densely filled")]
 
 # The address can be set for one run with the OLLAMA_HOST environment variable,
 # for an Ollama on another machine.
