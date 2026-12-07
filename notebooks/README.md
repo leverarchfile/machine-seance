@@ -40,6 +40,7 @@ forgets them when unplugged.
 | `process`  | `scans/` → `processed/` (cropped, lighting evened out)          |
 | `sheet`    | `processed/` → `out/sheets/` (one contact sheet per notebook)   |
 | `export`   | `processed/` + `digital/` → `datasets/` (1024 px, captioned)    |
+| `caption`  | one dataset → another (same pages, each described)              |
 | `generate` | prompt → a new page, through ComfyUI                            |
 | `status`   | page counts per notebook and stage                              |
 
@@ -58,12 +59,24 @@ by `export`.
 with the sentence for its type, set in `CAPTIONS` at the top of the script
 and ending in the trigger word `nbk`.
 
+`caption --source A --name B` makes a described copy of a dataset: the
+same images in `datasets/B/`, each with a sentence about its own layout
+(how full the page is; headings, lists, columns, arrows, diagrams) in
+place of the sentence for its type, again ending in `nbk`. How full the
+page is is measured from the image. What is drawn on it is listed by a
+local vision model (Qwen3.8-27B) through Ollama, which is told not to read
+the writing. Ollama is expected on the same machine; set the `OLLAMA_HOST`
+environment variable to use one elsewhere. `--limit 10` does ten pages
+spread across the set, for checking the sentences before the rest. They
+are also logged to `out/caption_log.csv`.
+
 ## Settings
 
 Everything that depends on the camera, the rig, or the paper is a constant
 at the top of the script: crop, rotation, lighting correction, the blur
-threshold, export size, captions, and the ComfyUI address and workflow node
-ids.
+threshold, export size, captions, the fullness measure, the Ollama address,
+model, and captioning instruction, and the ComfyUI address and workflow
+node ids.
 
 ## Training and generation
 

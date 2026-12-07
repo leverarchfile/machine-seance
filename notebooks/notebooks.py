@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["opencv-python-headless>=4.9", "numpy>=1.26", "Pillow>=10"]
+# dependencies = ["opencv-python-headless>=4.9", "numpy>=1.26", "Pillow>=10", "ollama>=0.4"]
 # ///
 """
 notebooks.py — turn captured notebook pages into a diffusion training set, and generate new pages.
@@ -11,6 +11,7 @@ Stages (each is resumable and skips pages already done):
   process   scans/ frames  ->  cropped, flattened pages         processed/nbNNN/nbNNN_pPPP.png
   sheet     processed/   ->  one contact sheet per notebook    out/sheets/nbNNN.png
   export    processed/ + digital/  ->  training set            datasets/NAME/*.png + *.txt
+  caption   datasets/SOURCE  ->  the same pages, each described  datasets/NAME/*.png + *.txt
   generate  ask ComfyUI for a new page                       out/pages/YYYYMMDD-HHMMSS.png
   status    show how many pages each stage has completed
 
@@ -21,6 +22,7 @@ a running ComfyUI with the LoRA loaded. Everything runs locally.
 
 import argparse
 import csv
+import os
 import sys
 import time
 from datetime import datetime
@@ -74,6 +76,39 @@ CAPTIONS = {
 }
 
 SPLIT_SPREADS = False
+
+# Caption. Each page gets one sentence: how full it is, then what is drawn
+# on it, then the trigger word. How full is measured from the image: the
+# page is divided into FULLNESS_GRID cells (rows, columns), a cell counts as
+# written in when more than FULLNESS_CELL of its pixels are darker than
+# FULLNESS_INK, and the share of such cells picks the wording from
+# FULLNESS (upper limit, wording). What is drawn is listed by a local
+# vision model through Ollama. The sentence says what is on the page and
+# leaves out how the page looks, so that the look is what the trigger word
+# comes to stand for.
+FULLNESS_INK = 60
+FULLNESS_GRID = (16, 12)
+FULLNESS_CELL = 0.004
+FULLNESS = [(0.01, "blank"), (0.15, "a few lines"), (0.5, "partly filled"), (1.01, "densely filled")]
+
+# The address can be set for one run with the OLLAMA_HOST environment variable,
+# for an Ollama on another machine.
+OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+CAPTION_MODEL = "qwen3.8-27b-64k:latest"
+CAPTION_SYSTEM = """You are helping to caption images used to train an image model. Each image is one page of handwritten notes.
+
+List what is drawn on the page, as one phrase of at most 25 words that begins with the word "with".
+
+- Choose from: a heading, a typed heading in a black box, a bulleted list, a numbered list, two columns, arrows, brackets, underlining, boxed words, circled words, a dividing line, a diagram, a sketch, a table, crossed-out text.
+- You may say where an element is, such as "in the upper right".
+- If none of these are on the page, output exactly: none
+
+Rules:
+- Do not read, quote, transcribe, or summarise any of the writing, and do not mention its topic.
+- Mention an element only if it is drawn on the page, never because the writing refers to it.
+- Do not say how full the page is, and do not describe the handwriting, the pen, the grid, the background colour, or the device.
+- Output only the phrase, in lower case, with no full stop."""
+CAPTION_USER = "List what is drawn on this page."
 
 # Generate. A ComfyUI text-to-image workflow saved in API format (Workflow
 # menu -> Export (API)) with the LoRA loaded. The script sends it to a
@@ -166,6 +201,20 @@ def resize_long_side(img: Image.Image, size: int) -> Image.Image:
     w, h = img.size
     scale = size / max(w, h)
     return img.resize((round(w * scale), round(h * scale)), Image.LANCZOS)
+
+
+def fullness(path: Path) -> tuple[float, str]:
+    """Share of the page that is written in (0 to 1), and the wording for it."""
+    ink = np.asarray(Image.open(path).convert("L")) < FULLNESS_INK
+    h, w = ink.shape
+    rows, cols = FULLNESS_GRID
+    used = sum(
+        ink[r * h // rows : (r + 1) * h // rows, c * w // cols : (c + 1) * w // cols].mean() > FULLNESS_CELL
+        for r in range(rows)
+        for c in range(cols)
+    )
+    share = used / (rows * cols)
+    return share, next(word for limit, word in FULLNESS if share < limit)
 
 
 # ---------------------------------------------------------------------------
@@ -319,6 +368,78 @@ def stage_export(args) -> None:
     print(f"export: {n_written} written, {n_skipped} already present, in datasets/{name}/")
 
 
+def stage_caption(args) -> None:
+    """A described copy of a dataset: the same images, one sentence per page.
+
+    Copies each image from datasets/SOURCE to datasets/NAME and writes a
+    sentence about its layout: how full it is, measured from the image, and
+    what is drawn on it, listed by the vision model. --limit N does N pages
+    spread evenly across the set, for checking the captions first.
+    """
+    import shutil
+
+    import ollama
+
+    if not args.source or not args.name:
+        die("caption needs --source (the dataset to describe) and --name (the dataset to write)")
+    src, dest = D["datasets"] / args.source, D["datasets"] / args.name
+    if src == dest:
+        die("--source and --name must be different datasets")
+    if not src.is_dir() or not pages(src):
+        die(f"no images in datasets/{args.source}/")
+    dest.mkdir(parents=True, exist_ok=True)
+
+    todo = [p for p in pages(src) if args.force or not (dest / f"{p.stem}.txt").exists()]
+    remaining = len(todo)
+    if args.limit and args.limit < len(todo):
+        todo = todo[:: len(todo) // args.limit][: args.limit]
+    print(f"caption: {len(todo)} pages to do ({remaining} without a caption in datasets/{args.name}/)")
+
+    client = ollama.Client(host=OLLAMA_HOST)
+    t_all = time.time()
+    for i, p in enumerate(todo, 1):
+        t0 = time.time()
+        share, full = fullness(p)
+        if full == "blank":
+            text = "a blank page"
+        else:
+            last_err: Exception | None = None
+            drawn = ""
+            for attempt in range(1, 4):
+                try:
+                    r = client.chat(
+                        model=CAPTION_MODEL,
+                        messages=[
+                            {"role": "system", "content": CAPTION_SYSTEM},
+                            {"role": "user", "content": CAPTION_USER, "images": [str(p)]},
+                        ],
+                        think=False,
+                        options={"temperature": 0.2, "num_ctx": 8192},
+                    )
+                    drawn = " ".join((r.message.content or "").split()).strip("\"'`").rstrip(".").lower()
+                    if drawn:
+                        break
+                    last_err = RuntimeError("empty reply")
+                except Exception as e:  # noqa: BLE001
+                    last_err = e
+                print(f"    attempt {attempt} failed: {last_err}; retrying in {10 * attempt}s", flush=True)
+                time.sleep(10 * attempt)
+            if not drawn:
+                die(f"no caption for {p.name} after 3 attempts: {last_err}")
+            text = f"a page of handwritten notes, {full}"
+            if drawn != "none":
+                text += ", " + (drawn if drawn.startswith("with ") else f"with {drawn}")
+
+        if not (dest / p.name).exists():
+            shutil.copy2(p, dest / p.name)
+        (dest / f"{p.stem}.txt").write_text(f"{text}, {TRIGGER}\n", encoding="utf-8")
+        dt = time.time() - t0
+        log_row("caption", ["page", "seconds", "written_share", "caption"], [p.stem, f"{dt:.1f}", f"{share:.2f}", text])
+        eta = (time.time() - t_all) / i * (len(todo) - i)
+        print(f"[{i}/{len(todo)}] {p.stem}  {dt:4.1f}s  written {share:.2f}  eta {fmt(eta)}\n    {text}", flush=True)
+    print(f"caption: done, in datasets/{args.name}/ (captions also in out/caption_log.csv)")
+
+
 def stage_generate(args) -> None:
     """One new page from ComfyUI.
 
@@ -398,11 +519,13 @@ def stage_status(args) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["process", "sheet", "export", "generate", "status"])
+    ap.add_argument("stage", choices=["process", "sheet", "export", "caption", "generate", "status"])
     ap.add_argument("--notebook", help="restrict to one notebook id, e.g. nb003")
     ap.add_argument("--force", action="store_true", help="redo pages even if output exists")
     ap.add_argument("--preview", metavar="FRAME", help="process: draw the crop box on one scanned frame and stop")
-    ap.add_argument("--name", help="export: dataset folder name (default: today's date)")
+    ap.add_argument("--name", help="export, caption: dataset folder to write (export default: today's date)")
+    ap.add_argument("--source", help="caption: dataset folder to describe, e.g. digital-v1")
+    ap.add_argument("--limit", type=int, help="caption: do only this many pages, spread across the set")
     ap.add_argument("--prompt", help="generate: override the prompt")
     args = ap.parse_args()
     for d in D.values():
@@ -411,6 +534,7 @@ def main() -> None:
         "process": stage_process,
         "sheet": stage_sheet,
         "export": stage_export,
+        "caption": stage_caption,
         "generate": stage_generate,
         "status": stage_status,
     }[args.stage](args)
