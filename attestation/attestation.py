@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["Pillow>=10", "ollama>=0.4"]
+# dependencies = ["Pillow>=10", "ollama>=0.4", "numpy>=1.26"]
 # ///
 """
 attestation.py — gather marks of attestation (seals, signatures, letterheads) from Wikimedia Commons.
@@ -14,6 +14,7 @@ Stages (download, filter and crop are resumable and skip what is already done):
   filter    a local vision model sets aside what fails a question   commons/NAME/rejected/
   crop      a local vision model cuts the letterhead from each letter  commons/NAME/cropped/
   sheet     contact sheets of a folder                              commons/NAME/sheets/
+  export    a collected set  ->  training set, sized and captioned  datasets/KIND/*.png + *.txt
 
   uv run attestation.py tree "Category:Sealing stamps"
   uv run attestation.py list "Category:PD signature"
@@ -24,6 +25,7 @@ Stages (download, filter and crop are resumable and skip what is already done):
   uv run attestation.py download "Category:Letterheads" --name letterheads
   uv run attestation.py crop --name letterheads
   uv run attestation.py sheet --name letterheads/cropped
+  uv run attestation.py export seals
 
 download writes commons/NAME/manifest.csv, recording for every file kept its
 Commons page, licence, and author. Files whose licence is not accepted, or
@@ -34,6 +36,11 @@ OLLAMA_HOST environment variable names another. filter moves images that fail
 the question for their kind into commons/NAME/rejected/ (nothing is deleted).
 crop writes the top of each letter, down to where the model says the printed
 letterhead ends, into commons/NAME/cropped/.
+
+export makes one training set per kind of mark, for a LoRA trained with
+AI Toolkit: each image is put on an opaque ground, kept within a range of sizes
+and proportions, and given a caption that names its colours and ends in the
+trigger word for its kind. Nothing in commons/ is changed.
 """
 
 import argparse
@@ -130,12 +137,43 @@ CROP_WHOLE = 80
 # they are shown to the model, which is much faster and loses nothing it needs.
 MODEL_SIDE = 1024
 
+# export: one entry per kind of mark. "source" is the folder under commons/
+# the images are taken from; "trigger" is the word the prompt uses later;
+# "caption" is the sentence written for each image, with {colour} and {ground}
+# filled in from the image itself.
+KINDS = {
+    "seals": {
+        "source": "seals",
+        "trigger": "sglmk",
+        "caption": "a round embossed paper seal in {colour} with a scalloped edge and a ring of lettering around an emblem, on a {ground} background, {trigger}",
+    },
+    "signatures": {
+        "source": "signatures",
+        "trigger": "sgntr",
+        "caption": "a handwritten signature in {colour} ink on a {ground} background, {trigger}",
+    },
+    "letterheads": {
+        "source": "letterheads/cropped",
+        "trigger": "lthd",
+        "caption": "a printed letterhead at the top of a sheet of {ground} paper, {trigger}",
+    },
+}
+
+# export: images are reduced so their longest side is at most EXPORT_MAX and
+# enlarged so it is at least EXPORT_MIN. An image more than MAX_ASPECT times
+# as wide as it is tall (or the reverse) gets more of its own ground added
+# along the long edges until it is within that proportion.
+EXPORT_MAX = 1024
+EXPORT_MIN = 512
+MAX_ASPECT = 3.0
+
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".tif", ".tiff"}
 
 PAUSE = 0.5          # seconds between requests
 TYPES = {"image/jpeg", "image/png", "image/svg+xml", "image/tiff", "image/gif", "image/webp"}
 
 ROOT = Path(__file__).resolve().parent / "commons"
+DATASETS = Path(__file__).resolve().parent / "datasets"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -336,6 +374,134 @@ def crop_letterheads(dest: Path) -> None:
     print(f"crop complete: {n} letterheads in {out_dir.relative_to(ROOT.parent)}/")
 
 
+def colour_name(rgb) -> str:
+    """A plain word for a colour, for captions. Approximate by design."""
+    import colorsys
+
+    r, g, b = (float(x) for x in rgb)
+    h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+    h, v = h * 360, v * 255
+    if v < 60:
+        return "black"
+    if s < 0.12:
+        return "white" if v > 215 else "grey" if v > 95 else "black"
+    if s < 0.30 and v > 185:
+        return "cream" if 15 <= h < 80 else "pale green" if h < 170 else "pale blue" if h < 265 else "pale pink"
+    if h < 15 or h >= 340:
+        return "red" if v > 110 else "dark red"
+    if h < 45:
+        return "orange" if v > 175 and s > 0.5 else "brown"
+    if h < 70:
+        return "yellow" if v > 150 else "olive"
+    if h < 170:
+        return "green"
+    if h < 200:
+        return "blue-green"
+    if h < 265:
+        return "blue"
+    if h < 300:
+        return "purple"
+    return "pink" if v > 150 else "purple"
+
+
+def ground_and_mark(im) -> tuple[tuple, tuple]:
+    """The colour of an image's ground (from its border) and of the mark on it."""
+    import numpy as np
+
+    a = np.asarray(im.convert("RGB"), dtype=np.int16)
+    h, w = a.shape[:2]
+    m = max(2, min(h, w) // 20)
+    border = np.concatenate([a[:m].reshape(-1, 3), a[-m:].reshape(-1, 3), a[:, :m].reshape(-1, 3), a[:, -m:].reshape(-1, 3)])
+    ground = np.median(border, axis=0)
+    diff = np.abs(a - ground).sum(axis=2)
+    marked = a[diff > 90]
+    if len(marked) < 50:
+        return tuple(ground), (0, 0, 0)
+    # of the pixels that differ from the ground, take the most strongly coloured third
+    # (a seal's field and not its pale rim)
+    sat = (marked.max(axis=1) - marked.min(axis=1)) / np.maximum(marked.max(axis=1), 1)
+    sat[marked.max(axis=1) < 60] = 0                       # near-black pixels have no colour worth counting
+    if np.median(sat) < 0.12:                              # a mark with no colour (black or grey ink): take its core,
+        far = np.abs(marked - ground).sum(axis=1)          # the third of its pixels furthest from the ground
+        pick = marked[far >= np.quantile(far, 0.67)]
+    else:
+        pick = marked[sat >= np.quantile(sat, 0.67)]
+    return tuple(ground), tuple(np.median(pick, axis=0))
+
+
+def fit(im, ground):
+    """Bring an image within the size and proportion limits, adding ground where it is too elongated."""
+    from PIL import Image
+
+    w, h = im.size
+    fill = tuple(int(x) for x in ground)
+    if w > MAX_ASPECT * h:
+        new_h = round(w / MAX_ASPECT)
+        canvas = Image.new("RGB", (w, new_h), fill)
+        canvas.paste(im, (0, (new_h - h) // 2))
+        im = canvas
+    elif h > MAX_ASPECT * w:
+        new_w = round(h / MAX_ASPECT)
+        canvas = Image.new("RGB", (new_w, h), fill)
+        canvas.paste(im, ((new_w - w) // 2, 0))
+        im = canvas
+    w, h = im.size
+    long = max(w, h)
+    scale = EXPORT_MAX / long if long > EXPORT_MAX else EXPORT_MIN / long if long < EXPORT_MIN else 1.0
+    if scale != 1.0:
+        im = im.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
+    return im, scale
+
+
+def export(kind: str, name: str, force: bool) -> None:
+    """Write the training set for one kind of mark: an image and a caption file per mark."""
+    from PIL import Image
+
+    spec = KINDS[kind]
+    src = ROOT / spec["source"]
+    if not src.is_dir():
+        die(f"commons/{spec['source']} does not exist")
+    dest = DATASETS / name
+    dest.mkdir(parents=True, exist_ok=True)
+    todo = images(src)
+    print(f"export ({kind}): {len(todo)} images from commons/{spec['source']}/")
+    written = skipped = enlarged = reduced = padded = 0
+    colours: dict[str, int] = {}
+    grounds: dict[str, int] = {}
+    for p in todo:
+        out = dest / (p.stem + ".png")
+        if out.exists() and not force:
+            skipped += 1
+            continue
+        try:
+            im = Image.open(p).convert("RGBA")
+        except Exception as e:  # noqa: BLE001
+            print(f"  could not read {p.name}: {e}")
+            continue
+        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im).convert("RGB")
+        ground, mark = ground_and_mark(im)
+        before = im.size
+        im, scale = fit(im, ground)
+        padded += abs(before[0] / before[1] - im.size[0] / im.size[1]) > 0.01
+        enlarged += scale > 1
+        reduced += scale < 1
+        c, g = colour_name(mark), colour_name(ground)
+        colours[c] = colours.get(c, 0) + 1
+        grounds[g] = grounds.get(g, 0) + 1
+        im.save(out)
+        caption = spec["caption"].format(colour=c, ground=g, trigger=spec["trigger"])
+        (dest / (p.stem + ".txt")).write_text(caption + "\n", encoding="utf-8")
+        log_to(dest.parent / f"{name}_export_log.csv", ["file", "width", "height", "scale", "colour", "ground", "caption"],
+               [out.name, im.width, im.height, f"{scale:.2f}", c, g, caption])
+        written += 1
+    print(f"  {written} written, {skipped} already present, in datasets/{name}/")
+    print(f"  {reduced} reduced, {enlarged} enlarged, {padded} given extra ground")
+    if "{colour}" in spec["caption"]:
+        print("  colour of the mark: " + ", ".join(f"{k} {v}" for k, v in sorted(colours.items(), key=lambda kv: -kv[1])))
+    print("  ground:             " + ", ".join(f"{k} {v}" for k, v in sorted(grounds.items(), key=lambda kv: -kv[1])))
+    print(f"  example caption:    {spec['caption'].format(colour='blue', ground='white', trigger=spec['trigger'])}")
+
+
 def make_sheets(dest: Path) -> None:
     """Contact sheets of everything in dest, SHEET_COLS x SHEET_ROWS per sheet, labelled by file name."""
     from PIL import Image, ImageDraw
@@ -410,6 +576,10 @@ def stage_crop(args) -> None:
 
 def stage_sheet(args) -> None:
     make_sheets(folder(args))
+
+
+def stage_export(args) -> None:
+    export(args.kind, args.name or args.kind, args.force)
 
 
 def walk(args, list_only: bool) -> None:
@@ -545,6 +715,12 @@ def main() -> None:
     p = sub.add_parser("sheet", help="make contact sheets of commons/NAME")
     p.add_argument("--name", required=True, help="folder under commons/, e.g. signatures or letterheads/cropped")
     p.set_defaults(run=stage_sheet)
+
+    p = sub.add_parser("export", help="make the training set for one kind of mark in datasets/")
+    p.add_argument("kind", choices=list(KINDS), help="which kind of mark")
+    p.add_argument("--name", help="dataset folder name under datasets/ (default: the kind)")
+    p.add_argument("--force", action="store_true", help="redo images even if already exported")
+    p.set_defaults(run=stage_export)
 
     args = ap.parse_args()
     args.run(args)
