@@ -140,7 +140,9 @@ MODEL_SIDE = 1024
 # export: one entry per kind of mark. "source" is the folder under commons/
 # the images are taken from; "trigger" is the word the prompt uses later;
 # "caption" is the sentence written for each image, with {colour} and {ground}
-# filled in from the image itself.
+# filled in from the image itself. The ground is normally read from the
+# image's border; "ground": "whole" reads it from the whole image instead, for
+# scans of paper that may have a dark surround at the edges.
 KINDS = {
     "seals": {
         "source": "seals",
@@ -155,6 +157,7 @@ KINDS = {
     "letterheads": {
         "source": "letterheads/cropped",
         "trigger": "lthd",
+        "ground": "whole",
         "caption": "a printed letterhead at the top of a sheet of {ground} paper, {trigger}",
     },
 }
@@ -404,15 +407,15 @@ def colour_name(rgb) -> str:
     return "pink" if v > 150 else "purple"
 
 
-def ground_and_mark(im) -> tuple[tuple, tuple]:
-    """The colour of an image's ground (from its border) and of the mark on it."""
+def ground_and_mark(im, whole: bool = False) -> tuple[tuple, tuple]:
+    """The colour of an image's ground (from its border, or from the whole image) and of the mark on it."""
     import numpy as np
 
     a = np.asarray(im.convert("RGB"), dtype=np.int16)
     h, w = a.shape[:2]
     m = max(2, min(h, w) // 20)
     border = np.concatenate([a[:m].reshape(-1, 3), a[-m:].reshape(-1, 3), a[:, :m].reshape(-1, 3), a[:, -m:].reshape(-1, 3)])
-    ground = np.median(border, axis=0)
+    ground = np.median(a.reshape(-1, 3) if whole else border, axis=0)
     diff = np.abs(a - ground).sum(axis=2)
     marked = a[diff > 90]
     if len(marked) < 50:
@@ -479,7 +482,7 @@ def export(kind: str, name: str, force: bool) -> None:
             print(f"  could not read {p.name}: {e}")
             continue
         im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im).convert("RGB")
-        ground, mark = ground_and_mark(im)
+        ground, mark = ground_and_mark(im, whole=spec.get("ground") == "whole")
         before = im.size
         im, scale = fit(im, ground)
         padded += abs(before[0] / before[1] - im.size[0] / im.size[1]) > 0.01
