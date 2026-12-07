@@ -79,10 +79,11 @@ OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 # --filter: one yes/no question per kind of mark. An image is kept on "yes".
 QUESTIONS = {
     "signature": (
-        "Does this image show one handwritten signature by itself, on a plain or paper background? "
-        "Answer no if it is a photograph of a person or object, a whole letter or document, a list of several "
-        "signatures, a banknote, a signature with drawings or printed text beside it, or anything else. "
-        "Answer with one word: yes or no."
+        "Does this image show one handwritten signature by itself, written in the Latin alphabet, on a plain or "
+        "paper background? Answer no if the signature is in any other script (for example Cyrillic, Greek, Arabic, "
+        "Hebrew, Georgian, Devanagari, Chinese, Japanese, or Korean). Answer no if it is a photograph of a person "
+        "or object, a whole letter or document, a list of several signatures, a banknote, a signature with "
+        "drawings or printed text beside it, or anything else. Answer with one word: yes or no."
     ),
     "seal": (
         "Does this image show a single round official seal by itself, filling most of the image? "
