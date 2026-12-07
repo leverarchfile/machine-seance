@@ -637,7 +637,7 @@ def walk(args, list_only: bool) -> None:
         for title, pageid, info in files(c):
             prev_n += 1
             if len(seen) and len(seen) % 100 == 0 and title not in seen:
-                print(f"  ... {len(seen)} files examined, {kept} kept, {skipped} skipped", flush=True)
+                print(f"  ... {len(seen)} files counted" if list_only else f"  ... {len(seen)} files examined, {kept} kept, {skipped} skipped", flush=True)
             if title in seen:
                 continue
             seen.add(title)
