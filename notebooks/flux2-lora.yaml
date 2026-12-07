@@ -3,7 +3,7 @@
 # Set up for a 96 GB card (NVIDIA RTX PRO 6000). Run from the ai-toolkit folder:
 #   python run.py /path/to/flux2-lora.yaml
 # with the exported dataset copied to datasets/<name>/ beside run.py.
-# The LoRA is written to output/notebooks-flux2/, with sample images
+# The LoRA is written to output/notebooks-flux2-v2/, with sample images
 # alongside every 250 steps.
 #
 # FLUX.2-dev is gated: accept its licence on Hugging Face and set HF_TOKEN
@@ -15,7 +15,7 @@
 
 job: extension
 config:
-  name: notebooks-flux2
+  name: notebooks-flux2-v2
   process:
     - type: sd_trainer
       training_folder: output
@@ -29,11 +29,11 @@ config:
       save:
         dtype: float16
         save_every: 250
-        max_step_saves_to_keep: 10   # keep every save; an earlier step is often the best
+        max_step_saves_to_keep: 12   # keep every save; an earlier step is often the best
         push_to_hub: false
 
       datasets:
-        - folder_path: datasets/digital-v1    # change for later exports
+        - folder_path: datasets/digital-v2    # change for later exports
           caption_ext: txt
           caption_dropout_rate: 0.05
           cache_latents_to_disk: true
@@ -41,7 +41,7 @@ config:
 
       train:
         batch_size: 1
-        steps: 2000
+        steps: 3000
         gradient_accumulation_steps: 1
         train_unet: true
         train_text_encoder: false
@@ -49,7 +49,7 @@ config:
         noise_scheduler: flowmatch
         timestep_type: weighted
         optimizer: adamw8bit
-        lr: 1.0e-4
+        lr: 5.0e-5          # 1.0e-4 swung between full and near-empty pages
         dtype: bf16
         cache_text_embeddings: true   # captions are encoded once, not every step
 
@@ -67,9 +67,9 @@ config:
         width: 768          # portrait, like the pages
         height: 1024
         prompts:
-          - "a double-page spread of a lined paper notebook with handwritten notes in ink, nbk"
-          - "a double-page spread of a squared paper notebook with handwritten notes in ink, nbk"
-          - "a single page of handwritten notes in black ink on a pale grey squared e-ink tablet, nbk"
+          - "a page of handwritten notes, densely filled, with a heading, a bulleted list, and arrows, nbk"
+          - "a page of handwritten notes, partly filled, with a typed heading in a black box and a bulleted list, nbk"
+          - "a page of handwritten notes, a few lines, nbk"
           - "nbk"
         neg: ""
         seed: 42
