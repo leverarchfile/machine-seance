@@ -13,7 +13,7 @@ Stages (download, filter and crop are resumable and skip what is already done):
   download  Commons category  ->  freely usable images              commons/NAME/
   filter    a local vision model sets aside what fails a question   commons/NAME/rejected/
   crop      a local vision model cuts the letterhead from each letter  commons/NAME/cropped/
-  sheet     contact sheets of a folder                              commons/NAME/sheets/
+  sheet     contact sheets of a folder under commons/               out/sheets/NAME_NN.png
   export    a collected set  ->  training set, sized and captioned  datasets/KIND/*.png + *.txt
 
   uv run attestation.py tree "Category:Sealing stamps"
@@ -30,6 +30,8 @@ Stages (download, filter and crop are resumable and skip what is already done):
 download writes commons/NAME/manifest.csv, recording for every file kept its
 Commons page, licence, and author. Files whose licence is not accepted, or
 which are too small, are listed in commons/NAME/skipped.csv and not downloaded.
+Those two files stay beside the images. What filter, crop and export did is
+logged to out/filter_log.csv, out/crop_log.csv and out/export_log.csv.
 
 filter and crop use a vision model through Ollama, on this machine unless the
 OLLAMA_HOST environment variable names another. filter moves images that fail
@@ -41,6 +43,10 @@ export makes one training set per kind of mark, for a LoRA trained with
 AI Toolkit: each image is put on an opaque ground, kept within a range of sizes
 and proportions, and given a caption that names its colours and ends in the
 trigger word for its kind. Nothing in commons/ is changed.
+
+Training (FLUX.2-dev LoRAs) is done with AI Toolkit and the three
+flux2-lora-*.yaml configs on a GPU node, not here. The trained weights are
+copied back into lora/.
 """
 
 import argparse
@@ -175,8 +181,16 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".tif", ".tiff"}
 PAUSE = 0.5          # seconds between requests
 TYPES = {"image/jpeg", "image/png", "image/svg+xml", "image/tiff", "image/gif", "image/webp"}
 
-ROOT = Path(__file__).resolve().parent / "commons"
-DATASETS = Path(__file__).resolve().parent / "datasets"
+HERE = Path(__file__).resolve().parent
+
+D = {
+    "commons": HERE / "commons",      # what was downloaded, one folder per set, with its manifest
+    "datasets": HERE / "datasets",    # training sets
+    "lora": HERE / "lora",            # trained weights, copied back from the GPU node
+    "out": HERE / "out",              # logs and contact sheets
+}
+ROOT = D["commons"]
+DATASETS = D["datasets"]
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -302,26 +316,77 @@ def ask(image: Path, question: str) -> str:
     return (r.message.content or "").strip().lower()
 
 
-def done_in(log: Path) -> set[str]:
+def set_name(dest: Path) -> str:
+    """A folder under commons/ as it is named on the command line, e.g. signatures or letterheads/cropped."""
+    return dest.relative_to(ROOT).as_posix()
+
+
+def done_in(name: str, **match: str) -> set[str]:
+    """Files already recorded in out/NAME_log.csv on rows whose columns match."""
+    log = D["out"] / f"{name}_log.csv"
     if not log.exists():
         return set()
     with log.open(encoding="utf-8", newline="") as f:
-        return {row["file"] for row in csv.DictReader(f)}
+        return {row["file"] for row in csv.DictReader(f) if all(row.get(k) == v for k, v in match.items())}
 
 
-def log_to(log: Path, header: list[str], row: list) -> None:
-    new = not log.exists()
-    with log.open("a", newline="", encoding="utf-8") as f:
+def log_row(name: str, header: list[str], row: list) -> None:
+    p = D["out"] / f"{name}_log.csv"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    new = not p.exists()
+    with p.open("a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         if new:
             w.writerow(header)
         w.writerow(row)
 
 
+FILTER_HEADER = ["set", "kind", "file", "answer", "kept", "seconds"]
+CROP_HEADER = ["set", "file", "answer", "percent", "cropped", "seconds"]
+EXPORT_HEADER = ["dataset", "file", "width", "height", "scale", "colour", "ground", "caption"]
+
+
+def tidy() -> None:
+    """Move logs and contact sheets left beside the images by earlier versions of this script into out/."""
+    def rows(path: Path) -> list[dict]:
+        with path.open(encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
+
+    moved = 0
+    for d in [ROOT, *sorted(x for x in ROOT.rglob("*") if x.is_dir())] if ROOT.is_dir() else []:
+        if d.name == "sheets" and d != ROOT:
+            name = set_name(d.parent).replace("/", "_")
+            (D["out"] / "sheets").mkdir(parents=True, exist_ok=True)
+            for s in sorted(d.glob("sheet_*.png")):
+                s.rename(D["out"] / "sheets" / f"{name}_{s.stem.removeprefix('sheet_')}.png")
+                moved += 1
+            if not any(d.iterdir()):
+                d.rmdir()
+            continue
+        for log in sorted(d.glob("filter*_log.csv")):
+            kind = log.stem.removeprefix("filter_").removesuffix("_log").removesuffix("log").rstrip("_") or "signature"
+            for r in rows(log):
+                log_row("filter", FILTER_HEADER, [set_name(d), kind, r["file"], r["answer"], r["kept"], r["seconds"]])
+            log.unlink()
+            moved += 1
+        log = d / "crop_log.csv"
+        if log.exists():
+            for r in rows(log):
+                log_row("crop", CROP_HEADER, [set_name(d), r["file"], r["answer"], r["percent"], r["cropped"], r["seconds"]])
+            log.unlink()
+            moved += 1
+    for log in sorted(DATASETS.glob("*_export_log.csv")) if DATASETS.is_dir() else []:
+        for r in rows(log):
+            log_row("export", EXPORT_HEADER, [log.stem.removesuffix("_export_log"), *(r[k] for k in EXPORT_HEADER[1:])])
+        log.unlink()
+        moved += 1
+    if moved:
+        print(f"moved {moved} logs and contact sheets from earlier runs into out/")
+
+
 def filter_images(dest: Path, kind: str) -> None:
     """Ask QUESTIONS[kind] of every image in dest; move those not answered 'yes' to dest/rejected/."""
-    log = dest / f"filter_{kind}_log.csv"
-    seen = done_in(log)
+    seen = done_in("filter", set=set_name(dest), kind=kind)
     todo = [p for p in images(dest) if p.name not in seen]
     print(f"filter ({kind}): {len(todo)} images to check with {MODEL}")
     rejected = dest / "rejected"
@@ -334,29 +399,19 @@ def filter_images(dest: Path, kind: str) -> None:
             rejected.mkdir(exist_ok=True)
             p.rename(rejected / p.name)
             n_rej += 1
-        log_to(log, ["file", "answer", "kept", "seconds"], [p.name, answer[:40], int(keep), f"{time.time() - t0:.1f}"])
+        log_row("filter", FILTER_HEADER, [set_name(dest), kind, p.name, answer[:40], int(keep), f"{time.time() - t0:.1f}"])
         print(f"  [{i}/{len(todo)}] {'keep  ' if keep else 'REJECT'} {p.name}  {time.time() - t0:.1f}s", flush=True)
-    print(f"filter complete: {n_rej} moved to {rejected.relative_to(ROOT.parent)}/, {len(todo) - n_rej} kept")
+    print(f"filter complete: {n_rej} moved to {rejected.relative_to(HERE)}/, {len(todo) - n_rej} kept (answers in out/filter_log.csv)")
 
 
 def crop_letterheads(dest: Path) -> None:
     """Cut the printed letterhead from the top of every image in dest, into dest/cropped/."""
     from PIL import Image
 
-    log = dest / "crop_log.csv"
-    seen = done_in(log)
+    seen = done_in("crop", set=set_name(dest))
     out_dir = dest / "cropped"
     out_dir.mkdir(exist_ok=True)
     n = 0
-    # Images an earlier run left out although the model said they were all letterhead: keep them whole.
-    if log.exists():
-        with log.open(encoding="utf-8", newline="") as f:
-            for row in csv.DictReader(f):
-                src, out = dest / row["file"], out_dir / (Path(row["file"]).stem + ".png")
-                if row["cropped"] == "0" and int(row["percent"] or 0) >= CROP_WHOLE and src.exists() and not out.exists():
-                    Image.open(src).convert("RGB").save(out)
-                    n += 1
-                    print(f"  kept whole (from the log)        {row['file']}")
     todo = [p for p in images(dest) if p.name not in seen]
     print(f"crop: {len(todo)} images to do with {MODEL}")
     for i, p in enumerate(todo, 1):
@@ -371,10 +426,10 @@ def crop_letterheads(dest: Path) -> None:
             bottom = im.height if whole else min(im.height, round(im.height * (pct + CROP_MARGIN) / 100))
             im.crop((0, 0, im.width, bottom)).save(out_dir / (p.stem + ".png"))
             n += 1
-        log_to(log, ["file", "answer", "percent", "cropped", "seconds"], [p.name, answer[:40], pct, int(ok), f"{time.time() - t0:.1f}"])
+        log_row("crop", CROP_HEADER, [set_name(dest), p.name, answer[:40], pct, int(ok), f"{time.time() - t0:.1f}"])
         note = "all letterhead, kept whole" if whole else f"top {pct}%" if ok else ("no letterhead" if pct == 0 else f"{pct}% is unclear, left out")
         print(f"  [{i}/{len(todo)}] {note:32s} {p.name}  {time.time() - t0:.1f}s", flush=True)
-    print(f"crop complete: {n} letterheads in {out_dir.relative_to(ROOT.parent)}/")
+    print(f"crop complete: {n} letterheads in {out_dir.relative_to(HERE)}/ (answers in out/crop_log.csv)")
 
 
 def colour_name(rgb) -> str:
@@ -494,10 +549,9 @@ def export(kind: str, name: str, force: bool) -> None:
         im.save(out)
         caption = spec["caption"].format(colour=c, ground=g, trigger=spec["trigger"])
         (dest / (p.stem + ".txt")).write_text(caption + "\n", encoding="utf-8")
-        log_to(dest.parent / f"{name}_export_log.csv", ["file", "width", "height", "scale", "colour", "ground", "caption"],
-               [out.name, im.width, im.height, f"{scale:.2f}", c, g, caption])
+        log_row("export", EXPORT_HEADER, [name, out.name, im.width, im.height, f"{scale:.2f}", c, g, caption])
         written += 1
-    print(f"  {written} written, {skipped} already present, in datasets/{name}/")
+    print(f"  {written} written, {skipped} already present, in datasets/{name}/ (captions also in out/export_log.csv)")
     print(f"  {reduced} reduced, {enlarged} enlarged, {padded} given extra ground")
     if "{colour}" in spec["caption"]:
         print("  colour of the mark: " + ", ".join(f"{k} {v}" for k, v in sorted(colours.items(), key=lambda kv: -kv[1])))
@@ -512,8 +566,11 @@ def make_sheets(dest: Path) -> None:
     imgs = images(dest)
     if not imgs:
         die(f"no images in {dest}")
-    sheets = dest / "sheets"
-    sheets.mkdir(exist_ok=True)
+    sheets = D["out"] / "sheets"
+    sheets.mkdir(parents=True, exist_ok=True)
+    name = set_name(dest).replace("/", "_")
+    for old in sheets.glob(f"{name}_[0-9][0-9].png"):      # a set that has shrunk leaves no stale sheets behind
+        old.unlink()
     per, cell = SHEET_COLS * SHEET_ROWS, SHEET_THUMB
     for s in range(0, len(imgs), per):
         batch = imgs[s : s + per]
@@ -530,9 +587,9 @@ def make_sheets(dest: Path) -> None:
             except Exception:  # noqa: BLE001
                 draw.text((x + 4, y + 4), "unreadable", fill="red")
             draw.text((x + 4, y + cell), p.stem[:36], fill="black")
-        out = sheets / f"sheet_{s // per + 1:02d}.png"
+        out = sheets / f"{name}_{s // per + 1:02d}.png"
         sheet.save(out)
-        print(f"wrote {out.relative_to(ROOT.parent)} ({len(batch)} images)")
+        print(f"wrote {out.relative_to(HERE)} ({len(batch)} images)")
 
 
 # ---------------------------------------------------------------------------
@@ -673,7 +730,7 @@ def walk(args, list_only: bool) -> None:
         print(f"  {n:6d}  {lic:20s} {mark}")
     print(f"\n{small} of {len(seen)} files are under {args.min_size} px on their longest side")
     if not list_only:
-        print(f"\n{kept} files in {dest.relative_to(ROOT.parent)}/, {skipped} skipped (see skipped.csv)")
+        print(f"\n{kept} files in {dest.relative_to(HERE)}/, {skipped} skipped (see skipped.csv there)")
 
 
 # ---------------------------------------------------------------------------
@@ -726,6 +783,9 @@ def main() -> None:
     p.set_defaults(run=stage_export)
 
     args = ap.parse_args()
+    for d in D.values():
+        d.mkdir(exist_ok=True)
+    tidy()
     args.run(args)
 
 

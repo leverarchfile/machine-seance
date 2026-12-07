@@ -1,0 +1,80 @@
+# flux2-lora-letterheads.yaml — AI Toolkit config for training the letterheads LoRA on FLUX.2-dev.
+#
+# Set up for a 96 GB card (NVIDIA RTX PRO 6000). Run from the ai-toolkit folder:
+#   python run.py /path/to/flux2-lora-letterheads.yaml
+# with the exported dataset copied to datasets/letterheads/ beside run.py.
+# The LoRA is written to output/letterheads-flux2-v1/ on the node, with sample images
+# alongside every 250 steps. Copy that folder back into lora/ here.
+#
+# FLUX.2-dev is gated: accept its licence on Hugging Face and set HF_TOKEN
+# before the first run.
+#
+# Same settings as notebooks/flux2-lora.yaml except where marked.
+
+job: extension
+config:
+  name: letterheads-flux2-v1
+  process:
+    - type: sd_trainer
+      training_folder: output
+      device: cuda:0
+
+      network:
+        type: lora
+        linear: 32
+        linear_alpha: 32
+
+      save:
+        dtype: float16
+        save_every: 250
+        max_step_saves_to_keep: 12   # keep every save; an earlier step is often the best
+        push_to_hub: false
+
+      datasets:
+        - folder_path: datasets/letterheads
+          caption_ext: txt
+          caption_dropout_rate: 0.05
+          cache_latents_to_disk: true
+          resolution: [768, 1024]
+
+      train:
+        batch_size: 1
+        steps: 3000
+        gradient_accumulation_steps: 1
+        train_unet: true
+        train_text_encoder: false
+        gradient_checkpointing: true
+        noise_scheduler: flowmatch
+        timestep_type: weighted
+        optimizer: adamw8bit
+        lr: 5.0e-5
+        dtype: bf16
+        cache_text_embeddings: true
+
+      model:
+        name_or_path: black-forest-labs/FLUX.2-dev
+        arch: flux2
+        quantize: true
+        quantize_te: true
+        qtype: qfloat8
+        low_vram: false
+
+      sample:
+        sampler: flowmatch
+        sample_every: 250
+        width: 1024         # a strip across the top of a sheet
+        height: 384
+        prompts:
+          - "a printed letterhead at the top of a sheet of white paper, lthd"
+          - "a printed letterhead at the top of a sheet of cream paper, lthd"
+          - "a printed letterhead at the top of a sheet of grey paper, lthd"
+          - "lthd"
+        neg: ""
+        seed: 42
+        walk_seed: true
+        guidance_scale: 4
+        sample_steps: 25
+
+meta:
+  name: "[name]"
+  version: "1.0"

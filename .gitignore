@@ -1,6 +1,8 @@
 # attestation: files downloaded from Wikimedia Commons, and everything derived from them
 attestation/commons/
 attestation/datasets/
+attestation/lora/
+attestation/out/
 
 # memoir: source document, private glossary, and all generated output
 memoir/*.pdf
