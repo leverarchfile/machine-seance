@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["Pillow>=10"]
+# dependencies = ["Pillow>=10", "ollama>=0.4"]
 # ///
 """
 commons.py — download the files of a Wikimedia Commons category, keeping only freely usable ones.
@@ -11,16 +11,25 @@ commons.py — download the files of a Wikimedia Commons category, keeping only 
   uv run commons.py "Category:Signatures" --list --depth 1      (count only, download nothing)
   uv run commons.py "Category:Sealing stamps" --tree            (subcategories and their sizes; fast)
   uv run commons.py --sheet --name signatures                   (contact sheets of what was downloaded)
+  uv run commons.py --filter signature --name signatures        (a local vision model sets aside what is not a signature)
+  uv run commons.py --crop --name letterheads                   (a local vision model cuts the letterhead from each letter)
 
 Files go to commons/NAME/, with commons/NAME/manifest.csv recording, for every
 file kept, its Commons page, licence, and author. Files whose licence is not
 accepted, or which are too small, are listed in commons/NAME/skipped.csv and
 not downloaded. Resumable: files already present are skipped.
+
+--filter and --crop use a vision model through Ollama, on this machine unless
+the OLLAMA_HOST environment variable names another. --filter
+moves images that fail the question for their kind into commons/NAME/rejected/
+(nothing is deleted). --crop writes the top of each letter, down to where the
+model says the printed letterhead ends, into commons/NAME/cropped/.
 """
 
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 import time
@@ -60,6 +69,45 @@ MIN_SIDE = 400
 SHEET_THUMB = 240
 SHEET_COLS = 8
 SHEET_ROWS = 25
+
+# Vision model for --filter and --crop, through Ollama. The address can be set
+# for one run with the OLLAMA_HOST environment variable, for an Ollama on
+# another machine.
+MODEL = "qwen3.8-27b-64k:latest"
+OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+
+# --filter: one yes/no question per kind of mark. An image is kept on "yes".
+QUESTIONS = {
+    "signature": (
+        "Does this image show one handwritten signature by itself, on a plain or paper background? "
+        "Answer no if it is a photograph of a person or object, a whole letter or document, a list of several "
+        "signatures, a banknote, a signature with drawings or printed text beside it, or anything else. "
+        "Answer with one word: yes or no."
+    ),
+    "seal": (
+        "Does this image show a single round official seal by itself, filling most of the image? "
+        "Answer no if it is an envelope, a certificate, a whole document, or anything else. "
+        "Answer with one word: yes or no."
+    ),
+    "letterhead": (
+        "Does this image show a letter or sheet of paper with a printed letterhead at the top, or a printed "
+        "letterhead by itself? Answer with one word: yes or no."
+    ),
+}
+
+# --crop: the model gives the point where the printed letterhead ends, as a
+# percentage of the image height. CROP_MARGIN is added below it; answers of 0
+# (no letterhead) or above CROP_MAX are logged and the image is left out.
+CROP_QUESTION = (
+    "This is a scan of a letter or business document. The letterhead is the printed heading at the top: a name, "
+    "emblem, picture, or address printed before the date and the body of the letter begin. At what percentage of "
+    "the image height, measured from the top edge, does the printed letterhead end? Answer with a whole number "
+    "from 1 to 100 and nothing else. If there is no printed letterhead, or the image is not a letter, answer 0."
+)
+CROP_MARGIN = 3
+CROP_MAX = 60
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".tif", ".tiff"}
 
 PAUSE = 0.5          # seconds between requests
 TYPES = {"image/jpeg", "image/png", "image/svg+xml", "image/tiff", "image/gif", "image/webp"}
@@ -164,11 +212,94 @@ def safe_name(title: str, url: str, pageid: int) -> str:
     return f"{stem.replace(' ', '_')}_{pageid}{ext}"
 
 
+def images(dest: Path) -> list[Path]:
+    return sorted(p for p in dest.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS)
+
+
+def ask(image: Path, question: str) -> str:
+    """One question about one image, to the local vision model. Returns its answer, lower-cased."""
+    import ollama
+
+    r = ollama.Client(host=OLLAMA_HOST).chat(
+        model=MODEL,
+        messages=[{"role": "user", "content": question, "images": [str(image)]}],
+        think=False,
+        keep_alive=-1,
+        options={"temperature": 0, "num_ctx": 8192},
+    )
+    return (r.message.content or "").strip().lower()
+
+
+def done_in(log: Path) -> set[str]:
+    if not log.exists():
+        return set()
+    with log.open(encoding="utf-8", newline="") as f:
+        return {row["file"] for row in csv.DictReader(f)}
+
+
+def log_to(log: Path, header: list[str], row: list) -> None:
+    new = not log.exists()
+    with log.open("a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(header)
+        w.writerow(row)
+
+
+def filter_images(dest: Path, kind: str) -> None:
+    """Ask QUESTIONS[kind] of every image in dest; move those not answered 'yes' to dest/rejected/."""
+    log = dest / "filter_log.csv"
+    seen = done_in(log)
+    todo = [p for p in images(dest) if p.name not in seen]
+    print(f"filter ({kind}): {len(todo)} images to check with {MODEL}")
+    rejected = dest / "rejected"
+    n_rej = 0
+    for i, p in enumerate(todo, 1):
+        t0 = time.time()
+        answer = ask(p, QUESTIONS[kind])
+        keep = answer.strip().lower().startswith("yes")
+        if not keep:
+            rejected.mkdir(exist_ok=True)
+            p.rename(rejected / p.name)
+            n_rej += 1
+        log_to(log, ["file", "answer", "kept", "seconds"], [p.name, answer[:40], int(keep), f"{time.time() - t0:.1f}"])
+        print(f"  [{i}/{len(todo)}] {'keep  ' if keep else 'REJECT'} {p.name}  {time.time() - t0:.1f}s", flush=True)
+    print(f"filter complete: {n_rej} moved to {rejected.relative_to(ROOT.parent)}/, {len(todo) - n_rej} kept")
+
+
+def crop_letterheads(dest: Path) -> None:
+    """Cut the printed letterhead from the top of every image in dest, into dest/cropped/."""
+    from PIL import Image
+
+    log = dest / "crop_log.csv"
+    seen = done_in(log)
+    todo = [p for p in images(dest) if p.name not in seen]
+    print(f"crop: {len(todo)} images to do with {MODEL}")
+    out_dir = dest / "cropped"
+    out_dir.mkdir(exist_ok=True)
+    n = 0
+    for i, p in enumerate(todo, 1):
+        t0 = time.time()
+        answer = ask(p, CROP_QUESTION)
+        m = re.search(r"\d+", answer)
+        pct = int(m.group()) if m else 0
+        ok = 0 < pct <= CROP_MAX
+        if ok:
+            im = Image.open(p).convert("RGB")
+            bottom = min(im.height, round(im.height * (pct + CROP_MARGIN) / 100))
+            im.crop((0, 0, im.width, bottom)).save(out_dir / (p.stem + ".png"))
+            n += 1
+        log_to(log, ["file", "answer", "percent", "cropped", "seconds"], [p.name, answer[:40], pct, int(ok), f"{time.time() - t0:.1f}"])
+        note = f"top {pct}%" if ok else ("no letterhead" if pct == 0 else f"{pct}% is over the limit, left out")
+        print(f"  [{i}/{len(todo)}] {note:32s} {p.name}  {time.time() - t0:.1f}s", flush=True)
+    print(f"crop complete: {n} letterheads in {out_dir.relative_to(ROOT.parent)}/")
+
+
 def make_sheets(dest: Path) -> None:
     """Contact sheets of everything in dest, SHEET_COLS x SHEET_ROWS per sheet, labelled by file name."""
     from PIL import Image, ImageDraw
 
-    imgs = sorted(p for p in dest.iterdir() if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".gif", ".webp", ".tif", ".tiff"})
+    imgs = images(dest)
     if not imgs:
         die(f"no images in {dest}")
     sheets = dest / "sheets"
@@ -210,13 +341,22 @@ def main() -> None:
     ap.add_argument("--min-size", type=int, default=MIN_SIDE, help=f"skip images whose longest side is under this (default {MIN_SIDE})")
     ap.add_argument("--list", action="store_true", help="count files per licence and size and stop; download nothing")
     ap.add_argument("--tree", action="store_true", help="show the category's subcategories with their file counts and stop")
+    ap.add_argument("--filter", choices=list(QUESTIONS), help="check every image in commons/NAME with the vision model; move failures to rejected/ (needs --name)")
+    ap.add_argument("--crop", action="store_true", help="cut the letterhead from every image in commons/NAME into cropped/ (needs --name)")
     ap.add_argument("--sheet", action="store_true", help="make contact sheets of commons/NAME and stop (needs --name)")
     args = ap.parse_args()
 
-    if args.sheet:
+    if args.sheet or args.filter or args.crop:
         if not args.name:
-            die("--sheet needs --name")
-        make_sheets(ROOT / args.name)
+            die("--sheet, --filter and --crop need --name")
+        if not (ROOT / args.name).is_dir():
+            die(f"commons/{args.name} does not exist")
+        if args.filter:
+            filter_images(ROOT / args.name, args.filter)
+        if args.crop:
+            crop_letterheads(ROOT / args.name)
+        if args.sheet:
+            make_sheets(ROOT / args.name)
         return
     if not args.category:
         die("give a category, e.g. \"Category:Signatures\"")
