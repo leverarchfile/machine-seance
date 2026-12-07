@@ -4,27 +4,36 @@
 # dependencies = ["Pillow>=10", "ollama>=0.4"]
 # ///
 """
-commons.py — download the files of a Wikimedia Commons category, keeping only freely usable ones.
+attestation.py — gather marks of attestation (seals, signatures, letterheads) from Wikimedia Commons.
 
-  uv run commons.py "Category:Signatures" --name signatures --depth 2
-  uv run commons.py "Category:Embossed sealing stamps" --name seals --every 37 --min-size 150
-  uv run commons.py "Category:Signatures" --list --depth 1      (count only, download nothing)
-  uv run commons.py "Category:Sealing stamps" --tree            (subcategories and their sizes; fast)
-  uv run commons.py --sheet --name signatures                   (contact sheets of what was downloaded)
-  uv run commons.py --filter signature --name signatures        (a local vision model sets aside what is not a signature)
-  uv run commons.py --filter on-paper --name signatures         (and what is painted on a picture, not written on paper)
-  uv run commons.py --crop --name letterheads                   (a local vision model cuts the letterhead from each letter)
+Stages (download, filter and crop are resumable and skip what is already done):
 
-Files go to commons/NAME/, with commons/NAME/manifest.csv recording, for every
-file kept, its Commons page, licence, and author. Files whose licence is not
-accepted, or which are too small, are listed in commons/NAME/skipped.csv and
-not downloaded. Resumable: files already present are skipped.
+  tree      show a category's subcategories and how many files each holds
+  list      count a category's files by licence and size; download nothing
+  download  Commons category  ->  freely usable images              commons/NAME/
+  filter    a local vision model sets aside what fails a question   commons/NAME/rejected/
+  crop      a local vision model cuts the letterhead from each letter  commons/NAME/cropped/
+  sheet     contact sheets of a folder                              commons/NAME/sheets/
 
---filter and --crop use a vision model through Ollama, on this machine unless
-the OLLAMA_HOST environment variable names another. --filter
-moves images that fail the question for their kind into commons/NAME/rejected/
-(nothing is deleted). --crop writes the top of each letter, down to where the
-model says the printed letterhead ends, into commons/NAME/cropped/.
+  uv run attestation.py tree "Category:Sealing stamps"
+  uv run attestation.py list "Category:PD signature"
+  uv run attestation.py download "Category:Embossed sealing stamps" --name seals --every 70 --min-size 150
+  uv run attestation.py download "Category:PD signature" --name signatures --every 10
+  uv run attestation.py filter signature --name signatures
+  uv run attestation.py filter on-paper --name signatures
+  uv run attestation.py download "Category:Letterheads" --name letterheads
+  uv run attestation.py crop --name letterheads
+  uv run attestation.py sheet --name letterheads/cropped
+
+download writes commons/NAME/manifest.csv, recording for every file kept its
+Commons page, licence, and author. Files whose licence is not accepted, or
+which are too small, are listed in commons/NAME/skipped.csv and not downloaded.
+
+filter and crop use a vision model through Ollama, on this machine unless the
+OLLAMA_HOST environment variable names another. filter moves images that fail
+the question for their kind into commons/NAME/rejected/ (nothing is deleted).
+crop writes the top of each letter, down to where the model says the printed
+letterhead ends, into commons/NAME/cropped/.
 """
 
 import argparse
@@ -71,13 +80,13 @@ SHEET_THUMB = 240
 SHEET_COLS = 8
 SHEET_ROWS = 25
 
-# Vision model for --filter and --crop, through Ollama. The address can be set
+# Vision model for filter and crop, through Ollama. The address can be set
 # for one run with the OLLAMA_HOST environment variable, for an Ollama on
 # another machine.
 MODEL = "qwen3.8-27b-64k:latest"
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 
-# --filter: one yes/no question per kind of mark. An image is kept on "yes".
+# filter: one yes/no question per kind of mark. An image is kept on "yes".
 QUESTIONS = {
     "signature": (
         "Does this image show one handwritten signature by itself, written in the Latin alphabet, on a plain or "
@@ -102,7 +111,7 @@ QUESTIONS = {
     ),
 }
 
-# --crop: the model gives the point where the printed letterhead ends, as a
+# crop: the model gives the point where the printed letterhead ends, as a
 # percentage of the image height. CROP_MARGIN is added below it; answers of 0
 # (no letterhead) or above CROP_MAX are logged and the image is left out.
 CROP_QUESTION = (
@@ -358,51 +367,55 @@ def make_sheets(dest: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Main
+# Stages
 # ---------------------------------------------------------------------------
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("category", nargs="?", help='e.g. "Category:Signatures"')
-    ap.add_argument("--name", help="folder name under commons/ (default: from the category)")
-    ap.add_argument("--depth", type=int, default=0, help="how many levels of subcategory to include (default 0)")
-    ap.add_argument("--licences", choices=list(LICENCES), default="pd", help="which licences to keep (default pd)")
-    ap.add_argument("--limit", type=int, help="stop after this many files kept")
-    ap.add_argument("--every", type=int, default=1, help="keep only every Nth usable file, to spread a sample across a large category")
-    ap.add_argument("--min-size", type=int, default=MIN_SIDE, help=f"skip images whose longest side is under this (default {MIN_SIDE})")
-    ap.add_argument("--list", action="store_true", help="count files per licence and size and stop; download nothing")
-    ap.add_argument("--tree", action="store_true", help="show the category's subcategories with their file counts and stop")
-    ap.add_argument("--filter", choices=list(QUESTIONS), help="check every image in commons/NAME with the vision model; move failures to rejected/ (needs --name)")
-    ap.add_argument("--crop", action="store_true", help="cut the letterhead from every image in commons/NAME into cropped/ (needs --name)")
-    ap.add_argument("--sheet", action="store_true", help="make contact sheets of commons/NAME and stop (needs --name)")
-    args = ap.parse_args()
-
-    if args.sheet or args.filter or args.crop:
-        if not args.name:
-            die("--sheet, --filter and --crop need --name")
-        if not (ROOT / args.name).is_dir():
-            die(f"commons/{args.name} does not exist")
-        if args.filter:
-            filter_images(ROOT / args.name, args.filter)
-        if args.crop:
-            crop_letterheads(ROOT / args.name)
-        if args.sheet:
-            make_sheets(ROOT / args.name)
-        return
-    if not args.category:
-        die("give a category, e.g. \"Category:Signatures\"")
-
+def category(args) -> str:
+    """The category named on the command line, checked against Commons."""
     cat = args.category if args.category.startswith("Category:") else "Category:" + args.category
-    accept = re.compile(LICENCES[args.licences])
-
     ci = category_info(cat)
     if not ci:
         die(f"{cat} does not exist on Commons, or is empty. Check the name on commons.wikimedia.org.")
     print(f"{cat}: {ci.get('files', 0)} files directly in it, {ci.get('subcats', 0)} subcategories")
-    if args.tree:
-        tree(cat)
-        return
+    return cat
+
+
+def folder(args) -> Path:
+    dest = ROOT / args.name
+    if not dest.is_dir():
+        die(f"commons/{args.name} does not exist")
+    return dest
+
+
+def stage_tree(args) -> None:
+    tree(category(args))
+
+
+def stage_list(args) -> None:
+    walk(args, list_only=True)
+
+
+def stage_download(args) -> None:
+    walk(args, list_only=False)
+
+
+def stage_filter(args) -> None:
+    filter_images(folder(args), args.kind)
+
+
+def stage_crop(args) -> None:
+    crop_letterheads(folder(args))
+
+
+def stage_sheet(args) -> None:
+    make_sheets(folder(args))
+
+
+def walk(args, list_only: bool) -> None:
+    """Go through a category's files: count them (list) or fetch the usable ones (download)."""
+    cat = category(args)
+    accept = re.compile(LICENCES[args.licences])
 
     print(f"collecting subcategories of {cat} to depth {args.depth} ...", flush=True)
     cats: set[str] = set()
@@ -415,7 +428,7 @@ def main() -> None:
     seen: set[str] = set()
     kept = skipped = small = usable = 0
     kept_f = skip_f = None
-    if not args.list:
+    if not list_only:
         dest.mkdir(parents=True, exist_ok=True)
         new = not (dest / "manifest.csv").exists()
         kept_f = (dest / "manifest.csv").open("a", newline="", encoding="utf-8")
@@ -440,7 +453,7 @@ def main() -> None:
             counts[lic] = counts.get(lic, 0) + 1
             too_small = info.get("mime") != "image/svg+xml" and max(info.get("width") or 0, info.get("height") or 0) < args.min_size
             small += too_small
-            if args.list:
+            if list_only:
                 continue
             page = info.get("descriptionurl", "")
             if info.get("mime") not in TYPES:
@@ -486,8 +499,55 @@ def main() -> None:
         mark = "keep" if accept.match(lic) else "skip"
         print(f"  {n:6d}  {lic:20s} {mark}")
     print(f"\n{small} of {len(seen)} files are under {args.min_size} px on their longest side")
-    if not args.list:
+    if not list_only:
         print(f"\n{kept} files in {dest.relative_to(ROOT.parent)}/, {skipped} skipped (see skipped.csv)")
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="stage", required=True, metavar="stage")
+
+    def walking(p) -> None:
+        p.add_argument("category", help='e.g. "Category:PD signature"')
+        p.add_argument("--depth", type=int, default=0, help="how many levels of subcategory to include (default 0)")
+        p.add_argument("--licences", choices=list(LICENCES), default="pd", help="which licences to keep (default pd)")
+        p.add_argument("--min-size", type=int, default=MIN_SIDE, help=f"skip images whose longest side is under this (default {MIN_SIDE})")
+
+    p = sub.add_parser("tree", help="show a category's subcategories with their file counts")
+    p.add_argument("category", help='e.g. "Category:Sealing stamps"')
+    p.set_defaults(run=stage_tree)
+
+    p = sub.add_parser("list", help="count a category's files by licence and size; download nothing")
+    walking(p)
+    p.set_defaults(run=stage_list, name=None, limit=None, every=1)
+
+    p = sub.add_parser("download", help="download a category's freely usable images into commons/NAME/")
+    walking(p)
+    p.add_argument("--name", help="folder name under commons/ (default: from the category)")
+    p.add_argument("--limit", type=int, help="stop after this many files kept")
+    p.add_argument("--every", type=int, default=1, help="keep only every Nth usable file, to spread a sample across a large category")
+    p.set_defaults(run=stage_download)
+
+    p = sub.add_parser("filter", help="check every image in commons/NAME with the vision model; move failures to rejected/")
+    p.add_argument("kind", choices=list(QUESTIONS), help="which question to ask")
+    p.add_argument("--name", required=True, help="folder under commons/")
+    p.set_defaults(run=stage_filter)
+
+    p = sub.add_parser("crop", help="cut the letterhead from every image in commons/NAME into cropped/")
+    p.add_argument("--name", required=True, help="folder under commons/")
+    p.set_defaults(run=stage_crop)
+
+    p = sub.add_parser("sheet", help="make contact sheets of commons/NAME")
+    p.add_argument("--name", required=True, help="folder under commons/, e.g. signatures or letterheads/cropped")
+    p.set_defaults(run=stage_sheet)
+
+    args = ap.parse_args()
+    args.run(args)
 
 
 if __name__ == "__main__":
