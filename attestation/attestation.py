@@ -346,44 +346,6 @@ CROP_HEADER = ["set", "file", "answer", "percent", "cropped", "seconds"]
 EXPORT_HEADER = ["dataset", "file", "width", "height", "scale", "colour", "ground", "caption"]
 
 
-def tidy() -> None:
-    """Move logs and contact sheets left beside the images by earlier versions of this script into out/."""
-    def rows(path: Path) -> list[dict]:
-        with path.open(encoding="utf-8", newline="") as f:
-            return list(csv.DictReader(f))
-
-    moved = 0
-    for d in [ROOT, *sorted(x for x in ROOT.rglob("*") if x.is_dir())] if ROOT.is_dir() else []:
-        if d.name == "sheets" and d != ROOT:
-            name = set_name(d.parent).replace("/", "_")
-            (D["out"] / "sheets").mkdir(parents=True, exist_ok=True)
-            for s in sorted(d.glob("sheet_*.png")):
-                s.rename(D["out"] / "sheets" / f"{name}_{s.stem.removeprefix('sheet_')}.png")
-                moved += 1
-            if not any(d.iterdir()):
-                d.rmdir()
-            continue
-        for log in sorted(d.glob("filter*_log.csv")):
-            kind = log.stem.removeprefix("filter_").removesuffix("_log").removesuffix("log").rstrip("_") or "signature"
-            for r in rows(log):
-                log_row("filter", FILTER_HEADER, [set_name(d), kind, r["file"], r["answer"], r["kept"], r["seconds"]])
-            log.unlink()
-            moved += 1
-        log = d / "crop_log.csv"
-        if log.exists():
-            for r in rows(log):
-                log_row("crop", CROP_HEADER, [set_name(d), r["file"], r["answer"], r["percent"], r["cropped"], r["seconds"]])
-            log.unlink()
-            moved += 1
-    for log in sorted(DATASETS.glob("*_export_log.csv")) if DATASETS.is_dir() else []:
-        for r in rows(log):
-            log_row("export", EXPORT_HEADER, [log.stem.removesuffix("_export_log"), *(r[k] for k in EXPORT_HEADER[1:])])
-        log.unlink()
-        moved += 1
-    if moved:
-        print(f"moved {moved} logs and contact sheets from earlier runs into out/")
-
-
 def filter_images(dest: Path, kind: str) -> None:
     """Ask QUESTIONS[kind] of every image in dest; move those not answered 'yes' to dest/rejected/."""
     seen = done_in("filter", set=set_name(dest), kind=kind)
@@ -785,7 +747,6 @@ def main() -> None:
     args = ap.parse_args()
     for d in D.values():
         d.mkdir(exist_ok=True)
-    tidy()
     args.run(args)
 
 
