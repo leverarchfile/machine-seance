@@ -28,8 +28,9 @@ Stages (download, filter and crop are resumable and skip what is already done):
   uv run attestation.py export seals
 
 download writes commons/NAME/manifest.csv, recording for every file kept its
-Commons page, licence, and author. Files whose licence is not accepted, or
-which are too small, are listed in commons/NAME/skipped.csv and not downloaded.
+Commons page, licence, and author. Files of an unsupported type, files whose
+licence is not accepted, and files that are too small are listed in
+commons/NAME/skipped.csv and not downloaded.
 Those two files stay beside the images. What filter, crop and export did is
 logged to out/filter_log.csv, out/crop_log.csv and out/export_log.csv.
 
@@ -80,8 +81,10 @@ LICENCES = {
     "all": r".*",
 }
 
-# Longest side requested, in pixels. SVGs (most signatures) are rendered to
-# PNG at this width by Commons; photographs are scaled down to it.
+# Width requested from Wikimedia Commons, in pixels. It is the width, not the
+# longest side, so a tall image can come back taller than this. SVGs (most
+# signatures) are rendered to PNG at this width by Commons; photographs are
+# scaled down to it.
 WIDTH = 1920
 
 # Images whose longest side is under this many pixels are not downloaded
