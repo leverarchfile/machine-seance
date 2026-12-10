@@ -86,13 +86,13 @@ CAPTION_SYSTEM = """You are helping to caption images used to train an image mod
 
 List what is on the page besides ordinary typed paragraphs, as one phrase of at most 25 words that begins with the word "with".
 
-- Choose from: a heading, a page number at the top, a handwritten correction, handwritten notes in the margin, crossed-out text, typed-over text, underlining, a numbered list, an indented passage, a table, a signature, a stamp, a photograph.
-- You may say where an element is, such as "at the top" or "in the left margin".
+- Choose from: a heading, a page number at the top, a handwritten correction, handwritten notes, crossed-out text, typed-over text, underlining, a numbered list, an indented passage, a table, a signature, a stamp, a photograph.
 - If none of these are on the page, output exactly: none
 
 Rules:
 - Do not read, quote, transcribe, translate, or summarise any of the text, and do not mention its topic or its language.
 - Mention an element only if it is on the page, never because the text refers to it.
+- Do not say where on the page an element is, apart from the page number at the top.
 - Do not say how full the page is, and do not describe the typeface, the ink, the paper, or the scan.
 - Output only the phrase, in lower case, with no full stop."""
 CAPTION_USER = "List what is on this page."
