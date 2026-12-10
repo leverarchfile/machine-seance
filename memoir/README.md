@@ -87,9 +87,10 @@ to `out/*_log.csv`.
 
 ## Typescript LoRA
 
-`typescript.py` builds a training set from the same page images, for a LoRA
-on FLUX.2-dev that produces pages with the look of the typescript. It reads
-`png/`, so `prepare` is run first. The LoRA is trained with
+`typescript.py` builds a training set from the scanned pages of the
+typescript, for a LoRA on FLUX.2-dev that produces pages with its look. It
+reads the page images that `pamietnik.py prepare` writes to `png/`, so
+`prepare` is run first. The LoRA is trained with
 [AI Toolkit](https://github.com/ostris/ai-toolkit), as for the sets in
 `notebooks/` and `attestation/`. The training set and the trained weights
 are kept out of this repository, in `datasets/` and `lora/`.
