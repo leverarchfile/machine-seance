@@ -84,3 +84,56 @@ by the author for sense. Findings:
 
 Per-page timings, `[?]` counts, OCR similarity, and length ratios are written
 to `out/*_log.csv`.
+
+## Typescript LoRA
+
+`typescript.py` builds a training set from the scanned pages of the
+typescript, for a LoRA on FLUX.2-dev that produces pages with its look. It
+reads the page images that `pamietnik.py prepare` writes to `png/`, so
+`prepare` is run first. The LoRA is trained with
+[AI Toolkit](https://github.com/ostris/ai-toolkit), as for the sets in
+`notebooks/` and `attestation/`. The training set and the trained weights
+are kept out of this repository, in `datasets/` and `lora/`.
+
+Needs Ollama with the model above for `export`. Run with
+`uv run typescript.py <stage>`.
+
+| Stage    | Input → output                                                  |
+|----------|-----------------------------------------------------------------|
+| `sheet`  | `png/` → `out/sheets/typescript_NN.png` (40 pages to a sheet)   |
+| `export` | `png/` → `datasets/typescript/` (1024 px, captioned)            |
+| `status` | page counts: in `png/`, left out, and in each dataset           |
+
+Each thumbnail on a contact sheet is labelled with its PDF page number.
+Pages to leave out of the training set, such as those with photographs, are
+named with `--exclude 12,40-43,118` or in the `EXCLUDE` constant at the top
+of the script; the option adds to the constant. `sheet` outlines them in
+red, so the list can be checked against the pages. Blank pages are left out
+without being named.
+
+`export` reduces each remaining page to 1024 px on its longest side and
+writes a caption beside it: "a page of a typewritten manuscript", then how
+full the page is, then what is on it besides typed paragraphs, then the
+trigger word `tpscr`. How full the page is is measured from the image. What
+is on it (a heading, a page number, a handwritten correction, crossed-out
+text, and so on) is listed by the vision model, which is told not to read
+the text. Ollama is expected on the same machine; set the `OLLAMA_HOST`
+environment variable to use one elsewhere. `--limit 10` does ten pages
+spread across the set, for checking the captions before the rest; running
+`export` again does the remainder and skips pages already in the dataset.
+`--name` writes to another folder under `datasets/`, and `--force` redoes
+pages. Captions are also logged to `out/typescript_log.csv`. At the end,
+`export` lists the pages measured as blank and any the model captioned as
+having a photograph.
+
+The settings that depend on the scan are constants at the top of the
+script: the measure of how full a page is, the export size, the caption,
+and the captioning instruction.
+
+Training uses `flux2-lora-typescript.yaml`, which has the settings of
+`notebooks/flux2-lora.yaml` with its own dataset and sample prompts: 3,000
+steps at 768 and 1024, a save every 250 steps, and samples from three
+caption-worded prompts and the trigger word alone. The dataset is copied to
+the training machine, and the trained weights are copied back into `lora/`.
+The changes AI Toolkit needed on the training machine are those in
+`notebooks/README.md`.
