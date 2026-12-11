@@ -1,0 +1,85 @@
+# flux2-lora-paper.yaml — AI Toolkit config for training the notebooks LoRA on FLUX.2-dev,
+# for the paper notebooks (trigger word pprbk). flux2-lora.yaml is its counterpart
+# for the e-ink tablet notebooks; the two differ only in dataset, output name,
+# and samples.
+#
+# Set up for a 96 GB card (NVIDIA RTX PRO 6000). Run from the ai-toolkit folder:
+#   python run.py /path/to/flux2-lora-paper.yaml
+# with the exported dataset copied to datasets/paper/ beside run.py.
+# The LoRA is written to output/notebooks-paper-flux2/, with sample images
+# alongside every 250 steps.
+#
+# FLUX.2-dev is gated: accept its licence on Hugging Face and set HF_TOKEN
+# before the first run.
+#
+# Follows the FLUX.2 example in the AI Toolkit documentation
+# (ostris.com/docs/ai-toolkit/models/flux2). flux-lora.yaml is the FLUX.1-dev
+# equivalent, kept as a fallback.
+
+job: extension
+config:
+  name: notebooks-paper-flux2
+  process:
+    - type: sd_trainer
+      training_folder: output
+      device: cuda:0
+
+      network:
+        type: lora
+        linear: 32          # rank; FLUX.2 needs more than FLUX.1's 16
+        linear_alpha: 32
+
+      save:
+        dtype: float16
+        save_every: 250
+        max_step_saves_to_keep: 12   # keep every save; an earlier step is often the best
+        push_to_hub: false
+
+      datasets:
+        - folder_path: datasets/paper
+          caption_ext: txt
+          caption_dropout_rate: 0.05
+          cache_latents_to_disk: true
+          resolution: [768, 1024]
+
+      train:
+        batch_size: 1
+        steps: 3000
+        gradient_accumulation_steps: 1
+        train_unet: true
+        train_text_encoder: false
+        gradient_checkpointing: true
+        noise_scheduler: flowmatch
+        timestep_type: weighted
+        optimizer: adamw8bit
+        lr: 5.0e-5          # 1.0e-4 swung between full and near-empty pages
+        dtype: bf16
+        cache_text_embeddings: true   # captions are encoded once, not every step
+
+      model:
+        name_or_path: black-forest-labs/FLUX.2-dev
+        arch: flux2
+        quantize: true      # 8-bit; the model is about 64 GB unquantised
+        quantize_te: true   # text encoder, about 48 GB unquantised
+        qtype: qfloat8
+        low_vram: false     # models are placed on the GPU at start-up, not moved on and off
+
+      sample:
+        sampler: flowmatch
+        sample_every: 250
+        width: 1024         # landscape, like the spreads
+        height: 768
+        prompts:
+          - "a double-page spread of handwritten notes on lined paper, densely filled, with a heading and a bulleted list, pprbk"
+          - "a double-page spread of handwritten notes on squared paper, partly filled, with a diagram and arrows, pprbk"
+          - "a double-page spread of handwritten notes on lined paper, a few lines, pprbk"
+          - "pprbk"
+        neg: ""
+        seed: 42
+        walk_seed: true
+        guidance_scale: 4
+        sample_steps: 25
+
+meta:
+  name: "[name]"
+  version: "1.0"
