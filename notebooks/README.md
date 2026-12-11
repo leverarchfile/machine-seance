@@ -1,18 +1,18 @@
 # Notebooks
 
-A training set is built from two collections of notebooks: handwritten A5
-notebooks, scanned with a document camera using the two shell scripts
-below, and digital notebooks written on an e-ink tablet (a Supernote
-Manta). `notebooks.py` prepares the training set, cropping and evening out
-the scans, resizing every page, and giving each a caption. A LoRA on
-FLUX.2-dev is trained on the set with
-[AI Toolkit](https://github.com/ostris/ai-toolkit). With that LoRA loaded
-in ComfyUI, `notebooks.py` generates new pages. Every stage is resumable
-per page.
+Two training sets are built from notebooks: one from A5 paper notebooks,
+scanned with a document camera using `lock-camera.sh` and `capture.sh`,
+and one from digital notebooks written on an e-ink tablet (a Supernote
+Manta). `notebooks.py` prepares both sets, cropping and evening out the
+scans, resizing every page, and giving each a caption. A LoRA on
+FLUX.2-dev is trained on each set with
+[AI Toolkit](https://github.com/ostris/ai-toolkit). With a LoRA loaded in
+ComfyUI, `notebooks.py` generates new pages. Every stage is resumable per
+page.
 
 Everything that holds the notebooks' content is kept out of this
 repository: the scans, the tablet pages, the manifest describing the
-notebooks, the training set, and the trained weights.
+notebooks, the training sets, and the trained weights.
 
 Needs `notebooks.csv` beside the script (copy `notebooks.example.csv` and add
 one row per notebook), `v4l-utils` and `ffmpeg` for scanning, and a running
@@ -50,7 +50,8 @@ the crop box on one scanned frame, for setting the crop. Sharpness is
 logged per page to `out/process_log.csv`, and pages below a threshold are
 marked on the contact sheet. Tablet pages skip `process`: they are rendered
 from the tablet's PDF exports with `pdftoppm` into `digital/` and picked up
-by `export`.
+by `export`. `export --only paper` or `--only digital` writes a set from
+one collection alone.
 
 ## E-ink tablet notebooks
 
@@ -76,15 +77,20 @@ prompts use the caption's wording with the trigger word at the end.
 `notebooks.csv` has one row per notebook: `id`, `type` (`lined`, `grid`, or
 `digital`), and free-text `notes`. At export, each page gets a caption file
 with the sentence for its type, set in `CAPTIONS` at the top of the script
-and ending in the trigger word `nbk`.
+and ending in a trigger word: `pprbk` for the paper notebooks and `nbk` for
+those from the e-ink tablet.
 
 `caption --source A --name B` makes a described copy of a dataset: the
-same images in `datasets/B/`, each with a sentence about its own layout
-(how full the page is; headings, lists, columns, arrows, diagrams) in
-place of the sentence for its type, again ending in `nbk`. How full the
-page is is measured from the image. What is drawn on it is listed by a
-local vision model (Qwen3.8-27B) through Ollama, which is told not to read
-the writing. Ollama is expected on the same machine; set the `OLLAMA_HOST`
+same images in `datasets/B/`, each with a sentence about its own layout in
+place of the sentence for its type, ending in the same trigger word. For a
+page from the e-ink tablet the sentence begins "a page of handwritten
+notes"; for the paper notebooks, "a double-page spread of handwritten
+notes on lined paper" or "on squared paper". It goes on to say how full
+the page is and what is drawn on it (headings, lists, columns, arrows,
+diagrams). How full the page is is measured from the image, against the
+paper's own tone for the scans. What is drawn on it is listed by a local
+vision model (Qwen3.8-27B) through Ollama, which is told not to read the
+writing. Ollama is expected on the same machine; set the `OLLAMA_HOST`
 environment variable to use one elsewhere. `--limit 10` does ten pages
 spread across the set, for checking the sentences before the rest. They
 are also logged to `out/caption_log.csv`.
@@ -93,21 +99,22 @@ are also logged to `out/caption_log.csv`.
 
 Everything that depends on the camera, the rig, or the paper is a constant
 at the top of the script: crop, rotation, lighting correction, the blur
-threshold, export size, captions, the fullness measure, the Ollama address,
-model, and captioning instruction, and the ComfyUI address and workflow
-node ids.
+threshold, export size, captions and trigger words, the two fullness
+measures, the Ollama address, model, and captioning instruction, and the
+ComfyUI address and workflow node ids.
 
 ## Training and generation
 
-Training uses AI Toolkit with `flux2-lora.yaml`, from a `datasets/` export
-copied to the training machine; the config names the dataset folder and
-the training settings. It follows AI Toolkit's standard FLUX.2 settings,
-with the model and its text encoder loaded at 8-bit. Both are placed on
-the GPU at start-up, and the text encoder is unloaded once the captions
-are cached; training then uses about 38 GB. FLUX.2-dev is gated on Hugging
-Face, so its licence must be accepted and `HF_TOKEN` set. `flux-lora.yaml`
-is the same job on FLUX.1-dev, kept as a fallback; a LoRA only loads on
-the model it was trained on.
+Training uses AI Toolkit, with `flux2-lora.yaml` for the e-ink tablet set
+and `flux2-lora-paper.yaml` for the paper set; the two differ only in
+dataset, output name, and samples. The `datasets/` export is copied to the
+training machine. The configs follow AI Toolkit's standard FLUX.2
+settings, with the model and its text encoder loaded at 8-bit. Both are
+placed on the GPU at start-up, and the text encoder is unloaded once the
+captions are cached; training then uses about 38 GB. FLUX.2-dev is gated
+on Hugging Face, so its licence must be accepted and `HF_TOKEN` set.
+`flux-lora.yaml` is the same job on FLUX.1-dev, kept as a fallback; a LoRA
+only loads on the model it was trained on.
 
 With AI Toolkit at commit `e811eda` (1 December 2026) and PyTorch 2.13,
 three changes are needed on the training machine:
@@ -125,4 +132,6 @@ three changes are needed on the training machine:
 
 The trained file goes into ComfyUI's `models/loras/`. `generate` sends a
 workflow exported from ComfyUI in API format to the running ComfyUI, with
-the prompt and a random seed filled in, and saves the result.
+the prompt and a random seed filled in, and saves the result. Each LoRA
+has its own exported workflow, and `--workflow FILE` chooses which one
+`generate` sends.

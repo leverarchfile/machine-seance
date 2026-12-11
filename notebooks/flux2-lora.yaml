@@ -1,4 +1,6 @@
-# flux2-lora.yaml — AI Toolkit config for training the notebooks LoRA on FLUX.2-dev.
+# flux2-lora.yaml — AI Toolkit config for training the notebooks LoRA on FLUX.2-dev,
+# for the e-ink tablet notebooks (trigger word nbk). flux2-lora-paper.yaml is its
+# counterpart for the paper notebooks.
 #
 # Set up for a 96 GB card (NVIDIA RTX PRO 6000). Run from the ai-toolkit folder:
 #   python run.py /path/to/flux2-lora.yaml
