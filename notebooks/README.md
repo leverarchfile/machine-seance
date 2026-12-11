@@ -4,8 +4,8 @@ A training set is built from two collections of notebooks: handwritten A5
 notebooks, scanned with a document camera using the two shell scripts
 below, and digital notebooks written on an e-ink tablet (a Supernote
 Manta). `notebooks.py` prepares the training set, cropping and evening out
-the scans, resizing every page, and giving each a caption according to its
-notebook type. A LoRA on FLUX.2-dev is trained on the set with
+the scans, resizing every page, and giving each a caption. A LoRA on
+FLUX.2-dev is trained on the set with
 [AI Toolkit](https://github.com/ostris/ai-toolkit). With that LoRA loaded
 in ComfyUI, `notebooks.py` generates new pages. Every stage is resumable
 per page.
@@ -52,6 +52,25 @@ marked on the contact sheet. Tablet pages skip `process`: they are rendered
 from the tablet's PDF exports with `pdftoppm` into `digital/` and picked up
 by `export`.
 
+## E-ink tablet notebooks
+
+There are 38 notebooks from the e-ink tablet, 545 pages in all. The pages
+are handwritten notes in black on a 5mm grid template, with typed headings
+in black boxes, lists, arrows, and diagrams. `caption` describes 401 of
+them as densely filled, 123 as partly filled, and 13 as a few lines; 8 are
+blank.
+
+A LoRA on FLUX.2-dev was trained on this set with `flux2-lora.yaml`, on a
+96 GB card (an NVIDIA RTX PRO 6000): 3,000 steps at 768 and 1024, at about
+3.5 seconds per step. A save every 250 steps was kept, with samples from
+three caption-worded prompts and the trigger word alone.
+
+The samples follow their captions: a page asked for as densely filled, or
+as a few lines, comes out so, and a typed heading in a black box appears
+when it is named. The writing does not form words. Because each caption
+describes the page, the trigger word alone produces unrelated images;
+prompts use the caption's wording with the trigger word at the end.
+
 ## Manifest and captions
 
 `notebooks.csv` has one row per notebook: `id`, `type` (`lined`, `grid`, or
@@ -85,11 +104,10 @@ copied to the training machine; the config names the dataset folder and
 the training settings. It follows AI Toolkit's standard FLUX.2 settings,
 with the model and its text encoder loaded at 8-bit. Both are placed on
 the GPU at start-up, and the text encoder is unloaded once the captions
-are cached; training then uses about 38 GB. It was run on a 96 GB card (an
-NVIDIA RTX PRO 6000). FLUX.2-dev is gated on Hugging Face, so its licence
-must be accepted and `HF_TOKEN` set. `flux-lora.yaml` is the same job on
-FLUX.1-dev, kept as a fallback; a LoRA only loads on the model it was
-trained on.
+are cached; training then uses about 38 GB. FLUX.2-dev is gated on Hugging
+Face, so its licence must be accepted and `HF_TOKEN` set. `flux-lora.yaml`
+is the same job on FLUX.1-dev, kept as a fallback; a LoRA only loads on
+the model it was trained on.
 
 With AI Toolkit at commit `e811eda` (1 December 2026) and PyTorch 2.13,
 three changes are needed on the training machine:
