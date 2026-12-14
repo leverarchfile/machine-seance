@@ -9,7 +9,8 @@ authors:
     affiliation: "University of Auckland"
 repository-code: "https://github.com/leverarchfile/machine-seance"
 license: Apache-2.0
-date-released: 2026-10-31
+version: "0.1"
+date-released: 2026-12-15
 keywords:
   - creative AI
   - generative computer art
