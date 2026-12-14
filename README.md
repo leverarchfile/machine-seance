@@ -1,18 +1,16 @@
 # Machine Séance
 
-## About
-
-This project approaches generative AI through spiritualism. What it takes
-from spiritualism is the aim of the séance and the spirit photograph: to
-give credible form to something beyond the ordinary experience of reality.
-The work conducts a séance of its own with a machine. The machine stands
-for several language and image models.
+This project approaches generative AI through spiritualism. Central to this
+is an aim of the séance and the spirit photograph: to give credible form to
+something beyond the ordinary experience of reality. The work conducts a
+séance of its own with a machine. The machine stands for several language
+and image models.
 
 Three kinds of material are brought to the séance. The first is a memoir
 written in Polish by the author's grandfather, whom he never met. It was
 typewritten by another relative, and translated into English using a
 language model. The second is the author's own handwritten notebooks, which
-record his writing, his thinking, and his creative practice. The third is a
+record his writing, thinking, and creative practice. The third is a
 collection of historical seals, signatures, and letterheads: marks that
 confer authority on a document.
 
@@ -22,16 +20,25 @@ presence, one with no lived experience of its own. The new seals and
 signatures give this counterfactual material the standing of an
 authenticated record.
 
-This project looks for something of what spiritualism knew as spirits in
+This project looks for something of what spiritualism knows as spirits in
 the latent space of AI image models, a continuous space that holds
-everything that could be generated, and in which what never coincided in
-life can be connected. In this way, the work explores what generative AI
-can give form to, and on what authority.
+everything that could be generated, and where what never coincided in life
+can be connected. In this way, the work explores what generative AI can
+give form to, and on what authority.
+
+Ultimately what the models produce are fragments of a speculative
+biography. This may be understood as a process in which creative AI is used
+to reconstruct, by synthetic means, the order of language, names, and
+authority that situates a person in the social world, remedying gaps and
+ruptures in the continuity of the sources. From a psychoanalytic
+perspective, such a construction might provide a response to disorder in
+the symbolic world, and evokes the delusional, fundamentally paranoiac
+structure of human identity.
 
 ## Method
 
 Each folder holds the scripts and training configurations for one body of
-source material, with a README describing the process in full:
+source material, with documentation describing the process:
 
 - [`memoir/`](memoir/) transcribes and translates the scanned memoir, and
   builds a training set from its pages.
