@@ -31,9 +31,8 @@ biography. This may be understood as a process in which creative AI is used
 to reconstruct, by synthetic means, the order of language, names, and kinship
 that situates a person in the social world, remedying gaps and ruptures in
 the continuity of the sources. From a psychoanalytic perspective, such a
-construction might provide a response to disorder in the symbolic world,
-and evokes the delusional, fundamentally paranoiac structure of human
-identity.
+construction might provide a response to disorder in the symbolic, and
+evokes the delusional, fundamentally paranoiac structure of human identity.
 
 ## Method
 
