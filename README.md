@@ -19,7 +19,7 @@ new pages and marks. What they produce is treated as traces of another
 presence, one with no lived experience of its own.
 
 This project looks for something of what spiritualism knows as spirits in
-the latent space of AI image models, a continuous space that holds
+the latent space of AI image models: a continuous space that holds
 everything that could be generated, and where what never coincided in life
 can be connected. In this way, the work explores what generative AI can
 give form to, and on what authority.
@@ -37,9 +37,9 @@ Ultimately what the models produce are fragments of a speculative
 biography. This may be understood as a process in which creative AI is used
 to reconstruct, by synthetic means, the order of language, names, and kinship
 that situates a person in the social world, remedying gaps and ruptures in
-the continuity of the source material. From a psychoanalytic perspective,
-such a construction might compensate for a hole in the symbolic, and evokes
-the delusional, fundamentally paranoiac structure of human identity.
+the source material. From a psychoanalytic perspective, such a construction
+might compensate for a hole in the symbolic, and evokes the delusional,
+fundamentally paranoiac structure of human identity.
 
 ## Method
 
