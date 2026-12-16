@@ -16,9 +16,7 @@ confer authority on a document.
 
 Image models are trained on each of the three sources and used to generate
 new pages and marks. What they produce is treated as traces of another
-presence, one with no lived experience of its own. The new seals and
-signatures give this counterfactual material the standing of an
-authenticated record.
+presence, one with no lived experience of its own.
 
 This project looks for something of what spiritualism knows as spirits in
 the latent space of AI image models, a continuous space that holds
@@ -26,13 +24,22 @@ everything that could be generated, and where what never coincided in life
 can be connected. In this way, the work explores what generative AI can
 give form to, and on what authority.
 
+The inclusion of seals, signatures, and letterheads invokes the standing of
+an authenticated record. While spiritualism relied on the credibility of
+photography, AI has introduced a crisis of legitimacy into the domain of the
+image. Yet what counts as legitimate or credible has always rested on signs
+that are inherently arbitrary, sustained by shared make-believe. Rather than
+reproducing elements of this collective fiction, the use of obvious artifice
+provides a certain distance from it and turns toward the counterfactual as a
+site of meaning.
+
 Ultimately what the models produce are fragments of a speculative
 biography. This may be understood as a process in which creative AI is used
 to reconstruct, by synthetic means, the order of language, names, and kinship
 that situates a person in the social world, remedying gaps and ruptures in
-the continuity of the sources. From a psychoanalytic perspective, such a
-construction might compensate for a hole in the symbolic, and evokes the
-delusional, fundamentally paranoiac structure of human identity.
+the continuity of the source material. From a psychoanalytic perspective,
+such a construction might compensate for a hole in the symbolic, and evokes
+the delusional, fundamentally paranoiac structure of human identity.
 
 ## Method
 
