@@ -25,7 +25,7 @@ possible image, and where what never coincided in life can be connected. In
 this way, the work explores what generative AI can give form to, and on what
 authority.
 
-While spiritualism relied on the credibility of photography, AI has
+While spiritualism once relied on the credibility of photography, AI has
 introduced a crisis of legitimacy into the domain of the image. Yet what
 counts as legitimate or credible has always rested on signs that are
 inherently arbitrary, sustained by shared make-believe. Rather than
