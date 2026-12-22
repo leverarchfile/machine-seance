@@ -1,3 +1,6 @@
+# assemblage: all generated output
+assemblage/out/
+
 # attestation: files downloaded from Wikimedia Commons, and everything derived from them
 attestation/commons/
 attestation/datasets/

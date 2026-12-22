@@ -44,8 +44,8 @@ structure of human identity.
 
 ## Method
 
-Each folder holds the scripts and training configurations for one body of
-source material, with documentation describing the process:
+Three folders each hold the scripts and training configurations for one
+body of source material, with documentation describing the process:
 
 - [`memoir/`](memoir/) transcribes and translates the scanned memoir, and
   builds a training set from its pages.
@@ -56,9 +56,14 @@ source material, with documentation describing the process:
   and letterheads from Wikimedia Commons, recording the source and licence
   of each image.
 
-A LoRA on FLUX.2-dev is trained on each set with
-[AI Toolkit](https://github.com/ostris/ai-toolkit). The language and image
-models that work on the source material are open-weight and self-hosted.
+The training sets from these three folders are used to train LoRAs on
+FLUX.2-dev with [AI Toolkit](https://github.com/ostris/ai-toolkit).
+
+A fourth folder, [`assemblage/`](assemblage/), documents the generation of
+pages with all of the LoRAs loaded together.
+
+The language and image models that work on the source material are
+open-weight and self-hosted.
 
 The archives, the training sets, the trained weights, and all generated
 material are kept out of this repository.
