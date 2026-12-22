@@ -32,9 +32,8 @@ mode is changed from 8 to 25; guidance (4.0) and sampler (euler) are left
 as the template has them. Pages are 768 by 1024 px, each from a random
 seed.
 
-No workflow file is kept here: ComfyUI stores the workflow in the metadata
-of every PNG it saves, with the prompt, the seed, and each LoRA's strength.
-Dragging a page onto its canvas rebuilds the workflow.
+The workflow is in `flux2-assemblage.json`, with the wiring described
+above, the prompt, and each LoRA's strength.
 
 ## Settings
 
